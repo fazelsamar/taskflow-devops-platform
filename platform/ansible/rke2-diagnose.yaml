@@ -1,0 +1,110 @@
+---
+- name: Collect read-only RKE2 diagnostics
+  hosts: rke2_cluster
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the RKE2 service state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+          - --property=ActiveState
+          - --property=SubState
+          - --property=Result
+          - --property=NRestarts
+      register: rke2_diagnostic_service
+      changed_when: false
+      failed_when: false
+
+    - name: Read the non-secret RKE2 configuration
+      ansible.builtin.command:
+        argv:
+          - grep
+          - --invert-match
+          - --regexp=token
+          - /etc/rancher/rke2/config.yaml
+      register: rke2_diagnostic_config
+      changed_when: false
+      failed_when: false
+
+    - name: Read recent RKE2 journal entries
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --unit
+          - "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+          - --lines=180
+          - --no-pager
+      register: rke2_diagnostic_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Read listening TCP sockets
+      ansible.builtin.command:
+        argv:
+          - ss
+          - --tcp
+          - --listening
+          - --numeric
+          - --processes
+      register: rke2_diagnostic_sockets
+      changed_when: false
+      failed_when: false
+
+    - name: Read host network addresses
+      ansible.builtin.command:
+        argv:
+          - ip
+          - --brief
+          - address
+      register: rke2_diagnostic_addresses
+      changed_when: false
+      failed_when: false
+
+    - name: List RKE2 component log files
+      ansible.builtin.command:
+        argv:
+          - find
+          - /var/lib/rancher/rke2/agent/logs
+          - -maxdepth
+          - "2"
+          - -type
+          - f
+          - -print
+      register: rke2_diagnostic_log_files
+      changed_when: false
+      failed_when: false
+
+    - name: Read the direct kubelet log
+      ansible.builtin.command:
+        argv:
+          - tail
+          - --lines=200
+          - /var/lib/rancher/rke2/agent/logs/kubelet.log
+      register: rke2_diagnostic_kubelet
+      changed_when: false
+      failed_when: false
+
+    - name: Read the direct containerd log
+      ansible.builtin.command:
+        argv:
+          - tail
+          - --lines=120
+          - /var/lib/rancher/rke2/agent/containerd/containerd.log
+      register: rke2_diagnostic_containerd
+      changed_when: false
+      failed_when: false
+
+    - name: Display the RKE2 diagnostics
+      ansible.builtin.debug:
+        msg:
+          service: "{{ rke2_diagnostic_service.stdout_lines }}"
+          config_without_token: "{{ rke2_diagnostic_config.stdout_lines }}"
+          sockets: "{{ rke2_diagnostic_sockets.stdout_lines }}"
+          addresses: "{{ rke2_diagnostic_addresses.stdout_lines }}"
+          log_files: "{{ rke2_diagnostic_log_files.stdout_lines }}"
+          kubelet: "{{ rke2_diagnostic_kubelet.stdout_lines }}"
+          containerd: "{{ rke2_diagnostic_containerd.stdout_lines }}"
+          journal: "{{ rke2_diagnostic_journal.stdout_lines }}"

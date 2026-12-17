@@ -1,0 +1,15 @@
+---
+# Pin the Kubernetes/RKE2 release. The same version must exist in Nexus.
+rke2_version: "v1.35.7+rke2r1"
+rke2_architecture: amd64
+rke2_cni: cilium
+
+# Envoy Gateway will be installed later, so do not deploy bundled ingress.
+rke2_disabled_components:
+  - rke2-ingress-nginx
+  - rke2-gateway-api-crd
+
+# Download the minimal RKE2 and Cilium air-gap bundles before first start.
+rke2_airgap_image_archives:
+  - rke2-images-core.linux-amd64.tar.zst
+  - rke2-images-cilium.linux-amd64.tar.zst

@@ -1,0 +1,160 @@
+---
+- name: Validate declarative SonarQube provisioning configuration
+  ansible.builtin.assert:
+    that:
+      - sonarqube_projects | length > 0
+      - sonarqube_project_visibility in ['private', 'public']
+      - sonarqube_new_code_definition_type in ['PREVIOUS_VERSION', 'NUMBER_OF_DAYS', 'REFERENCE_BRANCH']
+      - sonarqube_quality_gate_name | length > 0
+      - sonarqube_quality_gate_conditions | length > 0
+      - sonarqube_projects | map(attribute='key') | unique | length == sonarqube_projects | length
+      - sonarqube_projects | map(attribute='token_name') | unique | length == sonarqube_projects | length
+      - sonarqube_projects | map(attribute='token_variable') | unique | length == sonarqube_projects | length
+    fail_msg: SonarQube projects, token names, token variables, and quality policy must be valid and unique.
+
+- name: Validate managed SonarQube project entries
+  ansible.builtin.assert:
+    that:
+      - item.key | length > 0
+      - item.name | length > 0
+      - item.token_name | length > 0
+      - item.token_variable is match('^[A-Z][A-Z0-9_]+$')
+    fail_msg: "Invalid managed SonarQube project definition: {{ item | to_json }}"
+  loop: "{{ sonarqube_projects }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Read SonarQube metric catalog
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/metrics/search?ps=500"
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_metric_catalog
+  no_log: true
+
+- name: Verify all managed quality gate metrics exist
+  ansible.builtin.assert:
+    that:
+      - item.metric in (sonarqube_metric_catalog.json.metrics | map(attribute='key') | list)
+      - item.op in ['LT', 'GT']
+      - item.error | string | length > 0
+    fail_msg: "Unsupported SonarQube quality gate condition: {{ item | to_json }}"
+  loop: "{{ sonarqube_quality_gate_conditions }}"
+  loop_control:
+    label: "{{ item.metric }}"
+
+- name: Read SonarQube quality gates
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/list"
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_quality_gates
+  no_log: true
+
+- name: Create the managed quality gate
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/create"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      name: "{{ sonarqube_quality_gate_name }}"
+    status_code: 200
+  changed_when: true
+  when: >-
+    sonarqube_quality_gate_name not in
+    (sonarqube_quality_gates.json.qualitygates | map(attribute='name') | list)
+  no_log: true
+
+- name: Read the managed quality gate
+  ansible.builtin.uri:
+    url: >-
+      http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/show?name={{
+      sonarqube_quality_gate_name | urlencode }}
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_quality_gate_state
+  no_log: true
+
+- name: Reconcile managed quality gate conditions
+  ansible.builtin.include_tasks: quality-gate-condition.yaml
+  loop: "{{ sonarqube_quality_gate_conditions }}"
+  loop_control:
+    loop_var: sonarqube_desired_condition
+    label: "{{ sonarqube_desired_condition.metric }}"
+
+- name: Remove unmanaged conditions from the managed quality gate
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/delete_condition"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      id: "{{ item.id }}"
+    status_code: 204
+  changed_when: true
+  loop: "{{ sonarqube_quality_gate_state.json.conditions | default([]) }}"
+  loop_control:
+    label: "{{ item.metric }}"
+  when:
+    - sonarqube_quality_gate_manage_exact | bool
+    - item.metric not in (sonarqube_quality_gate_conditions | map(attribute='metric') | list)
+  no_log: true
+
+- name: Reconcile managed SonarQube projects
+  ansible.builtin.include_tasks: project.yaml
+  loop: "{{ sonarqube_projects }}"
+  loop_control:
+    loop_var: sonarqube_managed_project
+    label: "{{ sonarqube_managed_project.key }}"
+
+- name: Create the local analysis-token output directory
+  ansible.builtin.file:
+    path: "{{ sonarqube_analysis_token_output_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  when: sonarqube_manage_analysis_tokens | bool
+
+- name: Read existing SonarQube analysis tokens
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/user_tokens/search?login=admin"
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_existing_tokens
+  no_log: true
+  when: sonarqube_manage_analysis_tokens | bool
+
+- name: Reconcile project-scoped analysis tokens
+  ansible.builtin.include_tasks: analysis-token.yaml
+  loop: "{{ sonarqube_projects }}"
+  loop_control:
+    loop_var: sonarqube_token_project
+    label: "{{ sonarqube_token_project.token_name }}"
+  when: sonarqube_manage_analysis_tokens | bool
+
+- name: Report the local CI variable files
+  ansible.builtin.debug:
+    msg: >-
+      SonarQube project tokens are available as controller-local mode-0600 CI
+      variable files under {{ sonarqube_analysis_token_output_dir }}. Copy their
+      values into the matching masked and protected HamGit variables; never
+      commit these files.
+  when: sonarqube_manage_analysis_tokens | bool

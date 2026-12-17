@@ -1,0 +1,43 @@
+---
+# Pod and Service networks must not overlap the Arvan private subnet selected
+# for the cloud instances.
+rke2_cluster_cidr: 10.42.0.0/16
+rke2_service_cidr: 10.43.0.0/16
+rke2_cluster_dns: 10.43.0.10
+rke2_cluster_domain: cluster.local
+
+# Cilium owns Kubernetes Service load-balancing through eBPF. RKE2 requires
+# disable-kube-proxy to match on every server.
+rke2_disable_kube_proxy: true
+rke2_cilium_kube_proxy_replacement: true
+rke2_cilium_l2_announcements: false
+rke2_cilium_k8s_client_qps: 10
+rke2_cilium_k8s_client_burst: 20
+
+# Do not announce arbitrary VIPs with ARP on a cloud virtual network. Envoy
+# Gateway will be exposed through an Arvan/external load balancer targeting
+# worker NodePorts. Enable Cilium LB-IPAM/L2 only if Arvan explicitly confirms
+# that the selected private network permits extra addresses and ARP/NDP.
+rke2_cilium_lb_ipam_enabled: false
+rke2_cilium_lb_pool_name: lab-loadbalancer-pool
+rke2_cilium_lb_pool_start: ""
+rke2_cilium_lb_pool_stop: ""
+rke2_cilium_l2_interfaces: []
+
+# master1 bootstraps the combined control-plane/etcd cluster. Later servers and
+# all workers use HAProxy's stable 9345 registration endpoint.
+rke2_control_plane_registration_address: >-
+  {{
+    hostvars[groups['load_balancers'][0]].load_balancer_private_ip
+    if (groups['load_balancers'] | default([]) | length > 0)
+    else (hostvars[groups['rke2_control_plane'][0]].rke2_node_ip |
+          default(hostvars[groups['rke2_control_plane'][0]].ansible_host))
+  }}
+rke2_api_tls_sans:
+  - "{{ rke2_control_plane_registration_address }}"
+  - "{{ rke2_kubernetes_api_hostname }}"
+
+# Keep Rancher/Fleet and application workloads off combined server nodes.
+# Static control-plane and embedded-etcd pods are unaffected.
+rke2_server_node_taints:
+  - node-role.kubernetes.io/control-plane=true:NoSchedule

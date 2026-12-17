@@ -1,0 +1,10 @@
+---
+- name: Install the dedicated GitLab Runner
+  hosts: gitlab_runners
+  become: true
+  gather_facts: true
+  roles:
+    - role: docker
+      tags: docker_setup
+    - role: gitlab-runner
+      tags: gitlab_runner

@@ -1,0 +1,23 @@
+apiVersion: v2
+name: platform-ceph
+description: Rook-managed Ceph RBD storage for the RKE2 platform cluster
+type: application
+version: 0.1.1
+appVersion: "v20.2.4"
+kubeVersion: ">=1.32.0-0 <1.38.0-0"
+dependencies:
+  - name: rook-ceph
+    alias: rookOperator
+    version: "v1.20.7"
+    repository: "https://charts.repo-server.example.com"
+    condition: rookOperator.enabled
+  - name: ceph-csi-drivers
+    alias: cephCsiDrivers
+    version: "1.0.4"
+    repository: "https://charts.repo-server.example.com"
+    condition: cephCsiDrivers.enabled
+  - name: rook-ceph-cluster
+    alias: rookCluster
+    version: "v1.20.7"
+    repository: "https://charts.repo-server.example.com"
+    condition: rookCluster.enabled

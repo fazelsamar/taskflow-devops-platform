@@ -1,0 +1,25 @@
+# Optional overlay for the existing kube-prometheus-stack release.
+# The normal Grafana username/password form remains enabled.
+kube-prometheus-stack:
+  grafana:
+    envFromSecret: grafana-keycloak-oauth
+    grafana.ini:
+      auth:
+        disable_login_form: false
+        oauth_auto_login: false
+      auth.basic:
+        enabled: true
+      auth.generic_oauth:
+        enabled: true
+        name: Keycloak
+        allow_sign_up: true
+        client_id: $__env{GF_AUTH_GENERIC_OAUTH_CLIENT_ID}
+        client_secret: $__env{GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET}
+        # The client-level mapper adds the groups claim to the token.
+        scopes: openid profile email
+        auth_url: https://auth.kuber.example.com/realms/platform/protocol/openid-connect/auth
+        token_url: https://auth.kuber.example.com/realms/platform/protocol/openid-connect/token
+        api_url: https://auth.kuber.example.com/realms/platform/protocol/openid-connect/userinfo
+        use_pkce: true
+        use_refresh_token: true
+        role_attribute_path: "contains(groups[*], '/platform-admins') && 'Admin' || contains(groups[*], '/platform-operators') && 'Editor' || 'Viewer'"

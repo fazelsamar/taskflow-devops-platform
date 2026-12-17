@@ -1,0 +1,10 @@
+---
+# MinIO root credentials and the dedicated Nexus S3 credentials are secrets and
+# must be defined in inventory/group_vars/all/vault.yaml. MinIO is not exposed
+# on a host port.
+
+# Velero uses a bucket and user separate from Nexus. Define
+# MINIO_VELERO_ACCESS_KEY and MINIO_VELERO_SECRET_KEY in Ansible Vault.
+MINIO_VELERO_ENABLED: true
+MINIO_VELERO_BUCKET: velero-backups
+MINIO_VELERO_POLICY: velero-backups

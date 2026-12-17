@@ -1,0 +1,333 @@
+---
+- name: Read all Nexus repositories
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_all_repositories
+  changed_when: false
+  no_log: true
+
+- name: Remove unwanted default Nexus repositories
+  ansible.builtin.uri:
+    url: >-
+      {{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories/{{ item | urlencode }}
+    method: DELETE
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    status_code: 204
+  loop: "{{ NEXUS_REPOSITORIES_ABSENT }}"
+  loop_control:
+    label: "{{ item }}"
+  when: >-
+    item in (nexus_all_repositories.json | map(attribute='name') | list)
+  changed_when: true
+  no_log: true
+
+- name: Read Nexus blob stores
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/blobstores"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_blobstores
+  changed_when: false
+  no_log: true
+
+- name: Read configured Nexus S3 blob stores
+  ansible.builtin.uri:
+    url: >-
+      {{ NEXUS_SERVICE_URL }}/service/rest/v1/blobstores/s3/{{ item | urlencode }}
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code:
+      - 200
+      - 404
+  loop:
+    - "{{ DOCKER_REPO_BLOBSTORE }}"
+    - "{{ PACKAGE_REPO_BLOBSTORE }}"
+  register: nexus_s3_blobstore_states
+  changed_when: false
+  no_log: true
+
+- name: Refuse to replace a non-S3 blob store in place
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.item not in (nexus_blobstores.json | map(attribute='name') | list)
+        or item.status == 200
+    fail_msg: >-
+      Blob store {{ item.item }} already exists but is not an S3 blob store.
+      Nexus Community Edition cannot safely migrate an existing repository to
+      another blob store. Use new blob-store names for a fresh deployment, or
+      perform a supported Pro migration before rerunning this playbook.
+    quiet: true
+  loop: "{{ nexus_s3_blobstore_states.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Create missing Nexus S3 blob stores in MinIO
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/blobstores/s3"
+    method: POST
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      name: "{{ item.item }}"
+      bucketConfiguration:
+        bucket:
+          region: "{{ MINIO_REGION }}"
+          name: "{{ MINIO_BUCKET }}"
+          prefix: >-
+            {{ 'docker' if item.item == DOCKER_REPO_BLOBSTORE else 'packages' }}
+        security:
+          accessKeyId: "{{ NEXUS_S3_ACCESS_KEY }}"
+          secretAccessKey: "{{ NEXUS_S3_SECRET_KEY }}"
+        advancedConnection:
+          endpoint: "{{ MINIO_ENDPOINT }}"
+          forcePathStyle: "{{ NEXUS_S3_FORCE_PATH_STYLE | bool }}"
+    return_content: true
+    status_code:
+      - 201
+      - 204
+      - 400
+  loop: "{{ nexus_s3_blobstore_states.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: nexus_s3_blobstore_create
+  when: item.status == 404
+  changed_when: true
+  no_log: true
+
+- name: Extract a safe Nexus S3 blob store error message
+  ansible.builtin.set_fact:
+    nexus_s3_blobstore_error: >-
+      {{
+        (item.json.message | default(item.content | default(item.msg)))
+        | replace(NEXUS_S3_ACCESS_KEY, '***')
+        | replace(NEXUS_S3_SECRET_KEY, '***')
+      }}
+  loop: "{{ nexus_s3_blobstore_create.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('unknown') }}"
+  when:
+    - not item.skipped | default(false)
+    - item.status | default(204) not in [201, 204]
+  no_log: true
+
+- name: Fail with the sanitized Nexus S3 blob store error
+  ansible.builtin.fail:
+    msg: >-
+      Nexus rejected the MinIO S3 blob-store configuration:
+      {{ nexus_s3_blobstore_error }}
+  when: nexus_s3_blobstore_error is defined
+
+- name: Reconcile Docker proxy repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_DOCKER_PROXY_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: docker
+      type: proxy
+      endpoint: docker/proxy
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ DOCKER_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        proxy:
+          remoteUrl: "{{ repository_item.remote_url }}"
+          contentMaxAge: 1440
+          metadataMaxAge: 1440
+        negativeCache:
+          enabled: true
+          timeToLive: 1440
+        httpClient:
+          blocked: false
+          autoBlock: true
+        docker:
+          v1Enabled: false
+          forceBasicAuth: true
+          httpPort: "{{ repository_item.http_port }}"
+        dockerProxy:
+          indexType: "{{ repository_item.index_type }}"
+          foreignLayerUrlWhitelist: []
+
+- name: Reconcile Docker hosted repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_DOCKER_HOSTED_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: docker
+      type: hosted
+      endpoint: docker/hosted
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ DOCKER_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+          writePolicy: ALLOW
+        docker:
+          v1Enabled: false
+          forceBasicAuth: true
+          httpPort: "{{ repository_item.http_port }}"
+
+- name: Reconcile APT proxy repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_APT_PROXY_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: apt
+      type: proxy
+      endpoint: apt/proxy
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ PACKAGE_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        proxy:
+          remoteUrl: "{{ repository_item.remote_url }}"
+          contentMaxAge: 1440
+          metadataMaxAge: 1440
+        negativeCache:
+          enabled: true
+          timeToLive: 1440
+        httpClient:
+          blocked: false
+          autoBlock: true
+        apt:
+          distribution: ""
+          flat: false
+          enforceDistribution: false
+
+- name: Reconcile Helm proxy repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_HELM_PROXY_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: helm
+      type: proxy
+      endpoint: helm/proxy
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ PACKAGE_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        proxy:
+          remoteUrl: "{{ repository_item.remote_url }}"
+          contentMaxAge: 1440
+          metadataMaxAge: 1440
+        negativeCache:
+          enabled: true
+          timeToLive: 1440
+        httpClient:
+          blocked: false
+          autoBlock: true
+
+- name: Reconcile Helm group repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_HELM_GROUP_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: helm
+      type: group
+      endpoint: helm/group
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ PACKAGE_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        group:
+          memberNames: "{{ repository_item.members }}"
+
+- name: Reconcile Raw proxy repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_RAW_PROXY_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: raw
+      type: proxy
+      endpoint: raw/proxy
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ PACKAGE_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        proxy:
+          remoteUrl: "{{ repository_item.remote_url }}"
+          contentMaxAge: 1440
+          metadataMaxAge: 1440
+        negativeCache:
+          enabled: true
+          timeToLive: 1440
+        httpClient:
+          blocked: false
+          autoBlock: true
+        raw:
+          contentDisposition: ATTACHMENT
+
+- name: Reconcile Raw group repositories
+  ansible.builtin.include_tasks: nexus-ensure-repository.yaml
+  loop: "{{ NEXUS_RAW_GROUP_REPOSITORIES }}"
+  loop_control:
+    loop_var: repository_item
+    label: "{{ repository_item.name }}"
+  vars:
+    nexus_repository:
+      name: "{{ repository_item.name }}"
+      format: raw
+      type: group
+      endpoint: raw/group
+      body:
+        name: "{{ repository_item.name }}"
+        online: true
+        storage:
+          blobStoreName: "{{ PACKAGE_REPO_BLOBSTORE }}"
+          strictContentTypeValidation: true
+        group:
+          memberNames: "{{ repository_item.members }}"
+        raw:
+          contentDisposition: ATTACHMENT

@@ -1,0 +1,139 @@
+---
+- name: "Read Nexus repository {{ nexus_repository.name }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories/{{
+      nexus_repository.endpoint }}/{{ nexus_repository.name | urlencode }}
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code:
+      - 200
+      - 404
+  register: nexus_repository_state
+  changed_when: false
+  no_log: true
+
+- name: "Normalize Nexus repository {{ nexus_repository.name }} state"
+  ansible.builtin.set_fact:
+    nexus_repository_current: "{{ nexus_repository_state.json | default({}) }}"
+    nexus_repository_attributes: >-
+      {{
+        nexus_repository_state.json | default({})
+      }}
+  changed_when: false
+  no_log: true
+
+- name: "Determine whether Nexus repository {{ nexus_repository.name }} drifted"
+  ansible.builtin.set_fact:
+    nexus_repository_needs_update: >-
+      {{
+        nexus_repository_state.status == 404
+        or nexus_repository_current.get('format', '') != nexus_repository.format
+        or nexus_repository_current.get('type', '') != nexus_repository.type
+        or nexus_repository_current.get('online', false) != true
+        or nexus_repository_attributes.get('storage', {}).get(
+          'blobStoreName', '') != nexus_repository.body.storage.blobStoreName
+        or nexus_repository_attributes.get('storage', {}).get(
+          'strictContentTypeValidation', false)
+          != nexus_repository.body.storage.strictContentTypeValidation
+        or (
+          nexus_repository.type == 'proxy'
+          and nexus_repository_attributes.get('proxy', {}).get(
+            'remoteUrl', '') != nexus_repository.body.proxy.remoteUrl
+        )
+        or (
+          'docker' in nexus_repository.body
+          and (
+            (nexus_repository_attributes.get('docker', {}).get(
+              'httpPort', 0) | int)
+              != (nexus_repository.body.docker.httpPort | int)
+            or nexus_repository_attributes.get('docker', {}).get(
+              'v1Enabled', true) != nexus_repository.body.docker.v1Enabled
+            or nexus_repository_attributes.get('docker', {}).get(
+              'forceBasicAuth', false)
+              != nexus_repository.body.docker.forceBasicAuth
+          )
+        )
+        or (
+          'dockerProxy' in nexus_repository.body
+          and nexus_repository_attributes.get('dockerProxy', {}).get(
+            'indexType', '') != nexus_repository.body.dockerProxy.indexType
+        )
+        or (
+          'apt' in nexus_repository.body
+          and (
+            nexus_repository_attributes.get('apt', {}).get(
+              'distribution', '') != nexus_repository.body.apt.distribution
+            or nexus_repository_attributes.get('apt', {}).get(
+              'flat', false) != nexus_repository.body.apt.flat
+          )
+        )
+        or (
+          'raw' in nexus_repository.body
+          and nexus_repository_attributes.get('raw', {}).get(
+            'contentDisposition', '') != nexus_repository.body.raw.contentDisposition
+        )
+        or (
+          'group' in nexus_repository.body
+          and nexus_repository_attributes.get('group', {}).get(
+            'memberNames', []) != nexus_repository.body.group.memberNames
+        )
+        or (
+          'writePolicy' in nexus_repository.body.storage
+          and nexus_repository_attributes.get('storage', {}).get(
+            'writePolicy', '') != nexus_repository.body.storage.writePolicy
+        )
+      }}
+  changed_when: false
+  no_log: true
+
+- name: "Protect existing data in Nexus repository {{ nexus_repository.name }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        nexus_repository_state.status == 404
+        or nexus_repository_attributes.get('storage', {}).get(
+          'blobStoreName', '') == nexus_repository.body.storage.blobStoreName
+    fail_msg: >-
+      Repository {{ nexus_repository.name }} currently uses blob store
+      {{ nexus_repository_attributes.get('storage', {}).get('blobStoreName', 'unknown') }},
+      but {{ nexus_repository.body.storage.blobStoreName }} is configured. Nexus
+      Community Edition cannot safely move existing repository data between
+      blob stores. Use a fresh Nexus instance or perform a supported Nexus Pro
+      blob-store migration before rerunning this playbook.
+    quiet: true
+
+- name: "Create Nexus repository {{ nexus_repository.name }}"
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories/{{ nexus_repository.endpoint }}"
+    method: POST
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ nexus_repository.body }}"
+    status_code:
+      - 201
+      - 204
+  when: nexus_repository_state.status == 404
+  changed_when: true
+  no_log: true
+
+- name: "Update Nexus repository {{ nexus_repository.name }}"
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories/{{ nexus_repository.endpoint }}/{{ nexus_repository.name | urlencode }}"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ nexus_repository.body }}"
+    status_code: 204
+  when:
+    - nexus_repository_state.status == 200
+    - nexus_repository_needs_update | bool
+  changed_when: true
+  no_log: true

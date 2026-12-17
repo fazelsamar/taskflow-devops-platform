@@ -1,0 +1,15 @@
+# Apply this overlay only after Prometheus Operator has installed the
+# ServiceMonitor and PrometheusRule CRDs. Keeping it separate lets the base
+# Ceph installation run earlier in the cluster bootstrap sequence.
+rookOperator:
+  csi:
+    serviceMonitor:
+      enabled: true
+  monitoring:
+    enabled: true
+
+rookCluster:
+  monitoring:
+    enabled: true
+    metricsDisabled: false
+    createPrometheusRules: true

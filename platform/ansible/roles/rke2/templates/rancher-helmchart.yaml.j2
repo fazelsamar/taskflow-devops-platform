@@ -1,0 +1,40 @@
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: rancher
+  namespace: kube-system
+spec:
+  chart: rancher
+  repo: {{ rke2_helm_repository_url | to_json }}
+  version: {{ rke2_rancher_version | to_json }}
+  targetNamespace: {{ rke2_rancher_namespace | to_json }}
+  createNamespace: true
+  authSecret:
+    name: nexus-helm-auth
+  valuesSecrets:
+    - name: rancher-bootstrap-values
+      keys:
+        - values.yaml
+  failurePolicy: abort
+  timeout: {{ rke2_addon_install_timeout | int }}s
+  valuesContent: |-
+    hostname: {{ rke2_rancher_hostname | to_json }}
+    replicas: {{ rke2_rancher_replicas | int }}
+    startupProbe:
+      timeoutSeconds: {{ rke2_rancher_startup_probe_timeout_seconds | int }}
+      periodSeconds: {{ rke2_rancher_startup_probe_period_seconds | int }}
+      failureThreshold: {{ rke2_rancher_startup_probe_failure_threshold | int }}
+    ingress:
+      enabled: true
+      ingressClassName: traefik
+      tls:
+        source: {{ rke2_rancher_tls_source | to_json }}
+    letsEncrypt:
+      email: {{ rke2_acme_email | to_json }}
+      ingress:
+        class: traefik
+    global:
+      cattle:
+        psp:
+          enabled: false

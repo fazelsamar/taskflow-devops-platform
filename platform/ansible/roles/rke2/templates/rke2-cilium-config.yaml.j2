@@ -1,0 +1,26 @@
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-cilium
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    kubeProxyReplacement: {{ rke2_cilium_kube_proxy_replacement | bool | lower }}
+{% if rke2_cilium_kube_proxy_replacement | bool %}
+    k8sServiceHost: "localhost"
+    k8sServicePort: "6443"
+{% endif %}
+    operator:
+      replicas: {{ rke2_cilium_operator_replicas | int }}
+    l2announcements:
+      enabled: {{ rke2_cilium_l2_announcements | bool | lower }}
+    k8sClientRateLimit:
+      qps: {{ rke2_cilium_k8s_client_qps | int }}
+      burst: {{ rke2_cilium_k8s_client_burst | int }}
+    hubble:
+      enabled: {{ rke2_cilium_hubble_enabled | bool | lower }}
+      relay:
+        enabled: {{ rke2_cilium_hubble_relay_enabled | bool | lower }}
+      ui:
+        enabled: {{ rke2_cilium_hubble_ui_enabled | bool | lower }}

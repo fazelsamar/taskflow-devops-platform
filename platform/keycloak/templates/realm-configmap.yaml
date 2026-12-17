@@ -1,0 +1,84 @@
+{{- if .Values.realm.import }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "keycloak.fullname" . }}-realm
+  labels:
+    {{- include "keycloak.labels" . | nindent 4 }}
+data:
+  platform-realm.json: |
+    {
+      "realm": {{ .Values.realm.name | quote }},
+      "displayName": {{ .Values.realm.displayName | quote }},
+      "enabled": true,
+      "registrationAllowed": false,
+      "resetPasswordAllowed": true,
+      "rememberMe": true,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "sslRequired": "external",
+      "groups": [
+        {{- range $index, $group := .Values.realm.groups }}
+        {{- if $index }},{{ end }}
+        { "name": {{ $group | quote }} }
+        {{- end }}
+      ],
+      "clients": [
+        {
+          "clientId": "argocd",
+          "name": "Argo CD",
+          "enabled": true,
+          "publicClient": true,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "redirectUris": [
+            "https://argocd.apps.kuber.example.com/auth/callback",
+            "https://argocd.apps.kuber.example.com/pkce/verify",
+            "http://localhost:8085/auth/callback"
+          ],
+          "webOrigins": ["https://argocd.apps.kuber.example.com"],
+          "attributes": {
+            "pkce.code.challenge.method": "S256"
+          },
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "config": {
+                "claim.name": "groups",
+                "full.path": "true",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true"
+              }
+            }
+          ]
+        },
+        {
+          "clientId": "grafana",
+          "name": "Grafana",
+          "enabled": true,
+          "publicClient": false,
+          "standardFlowEnabled": true,
+          "directAccessGrantsEnabled": false,
+          "redirectUris": ["https://grafana.kuber.example.com/login/generic_oauth"],
+          "webOrigins": ["https://grafana.kuber.example.com"],
+          "protocolMappers": [
+            {
+              "name": "groups",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-group-membership-mapper",
+              "config": {
+                "claim.name": "groups",
+                "full.path": "true",
+                "id.token.claim": "true",
+                "access.token.claim": "true",
+                "userinfo.token.claim": "true"
+              }
+            }
+          ]
+        }
+      ]
+    }
+{{- end }}

@@ -1,0 +1,9 @@
+{
+  "auths": {
+{% for registry in gitlab_runner_nexus_registries %}
+    {{ registry | to_json }}: {
+      "auth": {{ (gitlab_runner_nexus_username ~ ':' ~ gitlab_runner_nexus_password) | b64encode | to_json }}
+    }{{ "," if not loop.last else "" }}
+{% endfor %}
+  }
+}

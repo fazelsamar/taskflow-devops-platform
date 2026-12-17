@@ -1,0 +1,7 @@
+apiVersion: v2
+name: keycloak
+description: Minimal Keycloak SSO for in-cluster platform dashboards
+type: application
+version: 0.1.0
+appVersion: "26.7.5"
+kubeVersion: ">=1.30.0-0"

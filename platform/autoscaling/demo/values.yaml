@@ -1,0 +1,46 @@
+image:
+  repository: registry.k8s.io/hpa-example
+  tag: latest
+  pullPolicy: IfNotPresent
+
+hpa:
+  replicas: 2
+  minReplicas: 2
+  maxReplicas: 8
+  cpuAverageUtilization: 60
+  memoryAverageUtilization: 75
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+vpa:
+  updateMode: Recreate
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+  minAllowed:
+    cpu: 10m
+    memory: 16Mi
+  maxAllowed:
+    cpu: 500m
+    memory: 128Mi
+
+loadGenerator:
+  enabled: false
+  replicas: 2
+  image:
+    repository: docker.io/library/busybox
+    tag: "1.37.0"
+
+ingress:
+  enabled: true
+  className: traefik
+  host: autoscaling.kuber.example.com

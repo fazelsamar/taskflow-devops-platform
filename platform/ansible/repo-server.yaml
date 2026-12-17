@@ -1,0 +1,10 @@
+---
+- hosts: repo_servers
+  become: true
+  gather_facts: yes
+  name: install and configure repo server
+  roles:
+  # install docker
+    - { role: docker, become: True, tags: docker_setup }
+  # The host provides DNS resolution.
+    - { role: repo-server, become: True, tags: repo_setup }

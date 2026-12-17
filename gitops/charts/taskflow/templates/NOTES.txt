@@ -1,0 +1,7 @@
+TaskFlow has been rendered for namespace {{ .Release.Namespace }}.
+
+Before the first sync, create these two secrets in the destination namespace:
+  - {{ .Values.runtimeSecret.name }} (application/database credentials)
+  - {{ (index .Values.imagePullSecrets 0).name }} (Nexus pull credentials)
+
+Application URL: {{ ternary "https" "http" .Values.gateway.tls.enabled }}://{{ .Values.gateway.hostname }}

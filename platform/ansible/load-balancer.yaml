@@ -1,0 +1,9 @@
+---
+- name: Install and configure the Kubernetes edge load balancer
+  hosts: load_balancers
+  become: true
+  gather_facts: true
+  serial: 1
+  roles:
+    - role: load-balancer
+      tags: load_balancer

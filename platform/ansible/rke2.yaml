@@ -1,0 +1,160 @@
+---
+- name: Bootstrap and join the combined RKE2 server nodes
+  hosts: rke2_control_plane
+  become: true
+  gather_facts: true
+  serial: 1
+  pre_tasks:
+    - name: Validate the requested HA topology
+      ansible.builtin.assert:
+        that:
+          - groups['rke2_control_plane'] | length == rke2_expected_server_nodes | int
+          - groups['rke2_storage_workers'] | length == rke2_expected_storage_nodes | int
+          - groups['rke2_control_plane'] | length is odd
+        fail_msg: >-
+          rke2.yaml requires exactly {{ rke2_expected_server_nodes }} combined
+          control-plane/etcd servers and {{ rke2_expected_storage_nodes }}
+          storage workers. Fill every address in inventory/host.yaml before
+          starting the fresh cluster.
+      run_once: true
+  roles:
+    - role: rke2
+      tags: rke2
+
+- name: Join the RKE2 worker nodes
+  hosts: rke2_workers
+  become: true
+  gather_facts: true
+  serial: 1
+  roles:
+    - role: rke2
+      tags: rke2
+
+- name: Verify that every Kubernetes node is Ready
+  hosts: rke2_control_plane
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for every expected node to register with Kubernetes
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - nodes
+          - -o
+          - name
+      register: rke2_registered_nodes
+      until: >-
+        rke2_registered_nodes.stdout_lines | length ==
+        groups['rke2_cluster'] | length
+      retries: 60
+      delay: 10
+      changed_when: false
+
+    - name: Wait for all RKE2 nodes to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - node
+          - --all
+          - --for=condition=Ready
+          - --timeout=600s
+      changed_when: false
+
+    - name: Confirm that the Cilium DaemonSet exists
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - kube-system
+          - get
+          - daemonset
+          - cilium
+      changed_when: false
+      when: rke2_cni == 'cilium'
+
+    - name: Wait for every Cilium agent to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - kube-system
+          - wait
+          - pod
+          - --selector=k8s-app=cilium
+          - --for=condition=Ready
+          - --timeout=600s
+      changed_when: false
+      when: rke2_cni == 'cilium'
+
+    - name: Confirm that kube-proxy is absent
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - kube-system
+          - get
+          - daemonset
+          - kube-proxy
+          - --ignore-not-found
+          - --output=name
+      register: rke2_kube_proxy_daemonset
+      changed_when: false
+      when: rke2_disable_kube_proxy | bool
+
+    - name: Verify that Cilium replaced kube-proxy
+      ansible.builtin.assert:
+        that:
+          - rke2_kube_proxy_daemonset.stdout | trim | length == 0
+        fail_msg: kube-proxy is still deployed although it is disabled in RKE2.
+      when: rke2_disable_kube_proxy | bool
+
+    - name: Read the Cilium LoadBalancer IP pool status
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - ciliumloadbalancerippool
+          - "{{ rke2_cilium_lb_pool_name }}"
+          - --output=wide
+      register: rke2_cilium_lb_pool_status
+      changed_when: false
+      when: rke2_cilium_lb_ipam_enabled | bool
+
+    - name: Read final RKE2 node status
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - nodes
+          - -o
+          - wide
+      register: rke2_node_status
+      changed_when: false
+
+    - name: Display final RKE2 node status
+      ansible.builtin.debug:
+        var: rke2_node_status.stdout_lines
+
+    - name: Display the Cilium LoadBalancer IP pool status
+      ansible.builtin.debug:
+        var: rke2_cilium_lb_pool_status.stdout_lines
+      when: rke2_cilium_lb_ipam_enabled | bool
+
+- name: Install Kubernetes platform add-ons after cluster verification
+  ansible.builtin.import_playbook: rke2-addons.yaml

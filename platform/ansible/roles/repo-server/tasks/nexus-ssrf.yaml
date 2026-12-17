@@ -1,0 +1,44 @@
+---
+- name: Read Nexus SSRF protection settings
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/ssrf-protection"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_ssrf_protection
+  changed_when: false
+  no_log: true
+
+- name: Allow Nexus to reach the internal MinIO hostname
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/ssrf-protection"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      enabled: "{{ nexus_ssrf_protection.json.enabled | bool }}"
+      allowedIPs: "{{ nexus_ssrf_protection.json.allowedIPs | default([]) }}"
+      allowedDomains: >-
+        {{
+          (
+            (nexus_ssrf_protection.json.allowedDomains | default([]))
+            + [MINIO_SSRF_ALLOWED_DOMAIN]
+          )
+          | unique
+          | sort
+        }}
+    status_code:
+      - 200
+      - 204
+  when:
+    - nexus_ssrf_protection.json.enabled | bool
+    - >-
+      MINIO_SSRF_ALLOWED_DOMAIN not in
+      (nexus_ssrf_protection.json.allowedDomains | default([]))
+  changed_when: true
+  no_log: true

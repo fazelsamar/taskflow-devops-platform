@@ -1,0 +1,38 @@
+nameOverride: logging
+
+version: 9.4.4
+image: docker.elastic.co/elasticsearch/elasticsearch:9.4.4
+
+nodeSelector:
+  lab.example.com/workload: observability
+tolerations:
+  - key: lab.example.com/workload
+    operator: Equal
+    value: observability
+    effect: NoSchedule
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    cpu: "2"
+    # ECK resource-aware management requires request and limit to match.
+    memory: 2Gi
+
+jvm:
+  # JVM size syntax is different from Kubernetes quantities: use g, not Gi.
+  heap: 1g
+
+storage:
+  persistent: true
+  ephemeralSize: 20Gi
+  storageClassName: ceph-block
+  size: 30Gi
+  accessModes:
+    - ReadWriteOnce
+
+indexLifecycle:
+  enabled: true
+  deleteAfter: 7d
+  image: docker.io/curlimages/curl:8.16.0

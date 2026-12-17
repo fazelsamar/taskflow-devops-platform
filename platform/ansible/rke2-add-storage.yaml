@@ -1,0 +1,52 @@
+---
+# Add the new host to rke2_storage_workers in inventory/host.yaml, attach a
+# dedicated raw disk, and limit this playbook to exactly that inventory name.
+- name: Add a dedicated RKE2 storage worker
+  hosts: rke2_storage_workers
+  become: true
+  gather_facts: true
+  serial: 1
+  pre_tasks:
+    - name: Require an explicit inventory limit for storage enrollment
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | length > 0
+        fail_msg: >-
+          Add the host to rke2_storage_workers and rerun with
+          --limit <new-storage-host>.
+
+  roles:
+    - role: rke2
+      tags: rke2
+
+  post_tasks:
+    - name: Wait for the new storage worker to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - "node/{{ inventory_hostname }}"
+          - --for=condition=Ready
+          - --timeout=600s
+      delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+      changed_when: false
+
+    - name: Verify the storage role, label, and taint
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - get
+          - "node/{{ inventory_hostname }}"
+          - --output=wide
+      delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+      register: rke2_storage_node
+      changed_when: false
+
+    - name: Display the enrolled storage worker
+      ansible.builtin.debug:
+        var: rke2_storage_node.stdout_lines

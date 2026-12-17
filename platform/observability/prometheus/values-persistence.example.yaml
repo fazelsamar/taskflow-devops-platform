@@ -1,0 +1,43 @@
+# Optional storage sizing override. Persistence with ceph-block is already
+# enabled by the default values; use this file only to customize capacities.
+kube-prometheus-stack:
+  prometheus:
+    prometheusSpec:
+      persistentVolumeClaimRetentionPolicy:
+        whenDeleted: Retain
+        whenScaled: Retain
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: ceph-block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 20Gi
+
+  alertmanager:
+    alertmanagerSpec:
+      persistentVolumeClaimRetentionPolicy:
+        whenDeleted: Retain
+        whenScaled: Retain
+      storage:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: ceph-block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 2Gi
+
+  grafana:
+    persistence:
+      enabled: true
+      type: sts
+      storageClassName: ceph-block
+      accessModes:
+        - ReadWriteOnce
+      size: 5Gi
+      finalizers:
+        - kubernetes.io/pvc-protection

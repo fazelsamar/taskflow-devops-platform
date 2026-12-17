@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: devops-final-project
+  namespace: argocd
+spec:
+  description: Restricted Argo CD project for the bootcamp final application
+  sourceRepos:
+    - https://gitlab.example.com/lab/taskflow-gitops.git
+  destinations:
+    - namespace: taskflow-*
+      server: https://kubernetes.default.svc
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  orphanedResources:
+    warn: true

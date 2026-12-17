@@ -1,0 +1,35 @@
+{{- if .Values.loadGenerator.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autoscaling-load-generator
+spec:
+  replicas: {{ .Values.loadGenerator.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: autoscaling-load-generator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: autoscaling-load-generator
+    spec:
+      containers:
+        - name: load-generator
+          image: "{{ .Values.loadGenerator.image.repository }}:{{ .Values.loadGenerator.image.tag }}"
+          command:
+            - /bin/sh
+            - -c
+            - while true; do wget -q -O- http://autoscaling-hpa-demo; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+{{- end }}

@@ -1,0 +1,118 @@
+---
+- name: Configure the local MinIO client alias
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - alias
+      - set
+      - local
+      - http://127.0.0.1:9000
+      - "{{ MINIO_ROOT_USER }}"
+      - "{{ MINIO_ROOT_PASSWORD }}"
+  register: minio_alias_result
+  until: minio_alias_result.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+  no_log: true
+
+- name: Ensure the Nexus MinIO bucket exists
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - mb
+      - --ignore-existing
+      - "local/{{ MINIO_BUCKET }}"
+  register: minio_bucket_result
+  changed_when: "'created bucket' in (minio_bucket_result.stdout | lower)"
+  no_log: true
+
+- name: Reconcile the dedicated Nexus MinIO user
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - admin
+      - user
+      - add
+      - local
+      - "{{ NEXUS_S3_ACCESS_KEY }}"
+      - "{{ NEXUS_S3_SECRET_KEY }}"
+  changed_when: true
+  no_log: true
+
+- name: Grant the Nexus MinIO user read-write access
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - admin
+      - policy
+      - attach
+      - local
+      - readwrite
+      - --user
+      - "{{ NEXUS_S3_ACCESS_KEY }}"
+  changed_when: false
+  no_log: true
+
+- name: Ensure the Velero backup bucket exists
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - mb
+      - --ignore-existing
+      - "local/{{ MINIO_VELERO_BUCKET }}"
+  register: minio_velero_bucket_result
+  changed_when: "'created bucket' in (minio_velero_bucket_result.stdout | lower)"
+  no_log: true
+  when: MINIO_VELERO_ENABLED | bool
+
+- name: Reconcile the dedicated Velero MinIO user
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - admin
+      - user
+      - add
+      - local
+      - "{{ MINIO_VELERO_ACCESS_KEY }}"
+      - "{{ MINIO_VELERO_SECRET_KEY }}"
+  changed_when: true
+  no_log: true
+  when: MINIO_VELERO_ENABLED | bool
+
+- name: Reconcile the bucket-scoped Velero MinIO policy
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - admin
+      - policy
+      - create
+      - local
+      - "{{ MINIO_VELERO_POLICY }}"
+      - /config/velero-policy.json
+  changed_when: true
+  no_log: true
+  when: MINIO_VELERO_ENABLED | bool
+
+- name: Attach the bucket-scoped policy to the Velero user
+  community.docker.docker_container_exec:
+    container: minio
+    argv:
+      - mc
+      - admin
+      - policy
+      - attach
+      - local
+      - "{{ MINIO_VELERO_POLICY }}"
+      - --user
+      - "{{ MINIO_VELERO_ACCESS_KEY }}"
+  changed_when: false
+  no_log: true
+  when: MINIO_VELERO_ENABLED | bool

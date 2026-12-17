@@ -1,0 +1,294 @@
+---
+- name: Validate SonarQube configuration
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Debian"
+      - sonarqube_database_password | length >= 16
+      - sonarqube_admin_password | length >= 12
+      - sonarqube_admin_password != 'admin'
+      - sonarqube_auth_jwt_secret | length >= 40
+      - sonarqube_domain is match('^[a-z0-9.-]+$')
+      - sonarqube_arvancloud_api_key | length > 0
+      - sonarqube_acme_email is match('^[^@]+@[^@]+$')
+      - sonarqube_nexus_username | length > 0
+      - sonarqube_nexus_password | length > 0
+    fail_msg: >-
+      Define SONARQUBE_DB_PASSWORD, SONARQUBE_ADMIN_PASSWORD,
+      SONARQUBE_AUTH_JWT_SECRET, ARVANCLOUD_API_KEY, and NEXUS_REPO_PASSWORD
+      in the encrypted Vault.
+  no_log: true
+
+- name: Install SonarQube host tools
+  ansible.builtin.apt:
+    name:
+      - curl
+      - procps
+    state: present
+    update_cache: true
+
+- name: Configure Elasticsearch host kernel requirements
+  ansible.builtin.template:
+    src: 99-sonarqube.conf.j2
+    dest: /etc/sysctl.d/99-sonarqube.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply SonarQube kernel settings
+
+- name: Create the SonarQube configuration directory
+  ansible.builtin.file:
+    path: "{{ sonarqube_base_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create the SonarQube Traefik configuration directory
+  ansible.builtin.file:
+    path: "{{ sonarqube_base_dir }}/traefik"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the ArvanCloud DNS API key for Traefik
+  ansible.builtin.copy:
+    content: >-
+      {{ 'Apikey ' ~ ((sonarqube_arvancloud_api_key | trim) |
+      regex_replace('^(?i:apikey)\s+', '')) }}
+    dest: "{{ sonarqube_base_dir }}/arvancloud_api_key"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart SonarQube Traefik
+
+- name: Authenticate Docker to the Nexus Hub proxy
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - login
+      - "{{ sonarqube_nexus_registry }}"
+      - --username
+      - "{{ sonarqube_nexus_username }}"
+      - --password-stdin
+    stdin: "{{ sonarqube_nexus_password }}"
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Inspect the SonarQube Docker network
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, network, inspect, "{{ sonarqube_network_name }}"]
+  register: sonarqube_network_inspect
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Create the SonarQube Docker network
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, network, create, "{{ sonarqube_network_name }}"]
+  when:
+    - not ansible_check_mode
+    - sonarqube_network_inspect.rc != 0
+
+- name: Inspect persistent Docker volumes
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, volume, inspect, "{{ item }}"]
+  loop: "{{ sonarqube_volumes }}"
+  register: sonarqube_volume_inspect
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Create missing persistent Docker volumes
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, volume, create, "{{ item.item }}"]
+  loop: "{{ sonarqube_volume_inspect.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - not ansible_check_mode
+    - item.rc != 0
+
+- name: Pull pinned SonarQube images through Nexus
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, image, pull, "{{ item }}"]
+  loop:
+    - "{{ sonarqube_postgres_image }}"
+    - "{{ sonarqube_image }}"
+  register: sonarqube_image_pull
+  retries: 4
+  delay: 10
+  until: sonarqube_image_pull.rc == 0
+  changed_when: >-
+    'Downloaded newer image' in sonarqube_image_pull.stdout
+    or 'Pull complete' in sonarqube_image_pull.stdout
+  when: not ansible_check_mode
+  notify:
+    - Restart SonarQube PostgreSQL
+    - Restart SonarQube
+
+- name: Pull the pinned Traefik image through Nexus
+  ansible.builtin.command:
+    argv: [/usr/bin/docker, image, pull, "{{ sonarqube_traefik_image }}"]
+  register: sonarqube_traefik_image_pull
+  retries: 4
+  delay: 10
+  until: sonarqube_traefik_image_pull.rc == 0
+  changed_when: >-
+    'Downloaded newer image' in sonarqube_traefik_image_pull.stdout
+    or 'Pull complete' in sonarqube_traefik_image_pull.stdout
+  when: not ansible_check_mode
+  notify: Restart SonarQube Traefik
+
+- name: Render SonarQube environment files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ sonarqube_base_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - src: postgres.env.j2
+      dest: postgres.env
+    - src: sonarqube.env.j2
+      dest: sonarqube.env
+  no_log: true
+  notify:
+    - Restart SonarQube PostgreSQL
+    - Restart SonarQube
+
+- name: Install the PostgreSQL readiness helper
+  ansible.builtin.template:
+    src: wait-for-postgres.sh.j2
+    dest: /usr/local/sbin/wait-for-sonarqube-postgres
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Render the Traefik dynamic configuration
+  ansible.builtin.template:
+    src: traefik-dynamic.yaml.j2
+    dest: "{{ sonarqube_base_dir }}/traefik/dynamic.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart SonarQube Traefik
+
+- name: Install the SonarQube Traefik systemd unit
+  ansible.builtin.template:
+    src: sonarqube-traefik.service.j2
+    dest: "/etc/systemd/system/{{ sonarqube_traefik_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart SonarQube Traefik
+
+- name: Install SonarQube systemd units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: sonarqube-postgresql.service.j2
+      dest: "{{ sonarqube_postgres_service_name }}.service"
+    - src: sonarqube.service.j2
+      dest: "{{ sonarqube_service_name }}.service"
+  notify:
+    - Restart SonarQube PostgreSQL
+    - Restart SonarQube
+
+- name: Apply pending SonarQube configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the SonarQube services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - "{{ sonarqube_postgres_service_name }}"
+    - "{{ sonarqube_traefik_service_name }}"
+    - "{{ sonarqube_service_name }}"
+  when: not ansible_check_mode
+
+- name: Wait until SonarQube is operational
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/system/status"
+    status_code: 200
+    return_content: true
+  register: sonarqube_system_status
+  retries: 60
+  delay: 5
+  until:
+    - sonarqube_system_status.status == 200
+    - sonarqube_system_status.json.status == 'UP'
+  when: not ansible_check_mode
+
+- name: Check whether the managed SonarQube admin password is active
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/authentication/validate"
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: [200, 401]
+    return_content: true
+  register: sonarqube_managed_admin_validation
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Replace the default SonarQube admin password
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/users/change_password"
+    method: POST
+    url_username: admin
+    url_password: admin
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      login: admin
+      previousPassword: admin
+      password: "{{ sonarqube_admin_password }}"
+    status_code: 204
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - not (sonarqube_managed_admin_validation.json.valid | default(false) | bool)
+
+- name: Verify the managed SonarQube admin credentials
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/authentication/validate"
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_final_admin_validation
+  failed_when: not (sonarqube_final_admin_validation.json.valid | default(false) | bool)
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Provision SonarQube projects and quality policy
+  ansible.builtin.import_tasks: provisioning.yaml
+  when:
+    - sonarqube_provisioning_enabled | bool
+    - not ansible_check_mode
+  tags: sonarqube_provisioning
+
+- name: Verify SonarQube through Traefik HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ sonarqube_domain }}/api/system/status"
+    status_code: 200
+    return_content: true
+    validate_certs: true
+  register: sonarqube_https_status
+  retries: 36
+  delay: 5
+  until:
+    - sonarqube_https_status.status == 200
+    - sonarqube_https_status.json.status == 'UP'
+  when: not ansible_check_mode

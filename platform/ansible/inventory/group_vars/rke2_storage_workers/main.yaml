@@ -1,0 +1,13 @@
+---
+# Dedicated storage-only RKE2 workers used as a Ceph failure domain.
+rke2_role: worker
+rke2_storage_device: /dev/vdb
+rke2_minimum_vcpus: 4
+rke2_minimum_memory_mb: 7600
+rke2_enforce_minimum_hardware: true
+rke2_additional_node_roles:
+  - storage
+rke2_additional_node_labels:
+  - lab.example.com/ceph-storage=enabled
+rke2_node_taints:
+  - lab.example.com/workload=storage:NoSchedule

@@ -1,0 +1,128 @@
+---
+- name: Validate GitLab Runner configuration
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == "Debian"
+      - gitlab_runner_url is match('^https://')
+      - gitlab_runner_auth_token | length > 10
+      - gitlab_runner_auth_token is match('^glrt-')
+      - gitlab_runner_nexus_username | length > 0
+      - gitlab_runner_nexus_password | length > 0
+      - gitlab_runner_concurrent | int > 0
+    fail_msg: >-
+      Define GITLAB_RUNNER_AUTH_TOKEN (glrt-...) and NEXUS_REPO_PASSWORD in
+      inventory/group_vars/all/vault.yaml before installing the runner.
+  no_log: true
+
+- name: Create GitLab Runner directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ gitlab_runner_base_dir }}"
+      mode: "0755"
+    - path: "{{ gitlab_runner_config_dir }}"
+      mode: "0700"
+    - path: "{{ gitlab_runner_cache_dir }}"
+      mode: "0755"
+    - path: "{{ gitlab_runner_docker_dir }}"
+      mode: "0700"
+
+- name: Configure Nexus authentication for the Docker executor
+  ansible.builtin.template:
+    src: docker-config.json.j2
+    dest: "{{ gitlab_runner_docker_dir }}/config.json"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart GitLab Runner
+
+- name: Authenticate the Docker host to Nexus registries
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - login
+      - "{{ item }}"
+      - --username
+      - "{{ gitlab_runner_nexus_username }}"
+      - --password-stdin
+    stdin: "{{ gitlab_runner_nexus_password }}"
+  loop: "{{ gitlab_runner_nexus_registries }}"
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Pull the pinned GitLab Runner manager image
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - image
+      - pull
+      - "{{ gitlab_runner_manager_image }}"
+  register: gitlab_runner_image_pull
+  changed_when: >-
+    'Downloaded newer image' in gitlab_runner_image_pull.stdout
+    or 'Pull complete' in gitlab_runner_image_pull.stdout
+  when: not ansible_check_mode
+
+- name: Render the GitLab Runner configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: "{{ gitlab_runner_config_dir }}/config.toml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart GitLab Runner
+
+- name: Install the GitLab Runner systemd unit
+  ansible.builtin.template:
+    src: gitlab-runner.service.j2
+    dest: "/etc/systemd/system/{{ gitlab_runner_service_name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart GitLab Runner
+
+- name: Apply pending Runner configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start GitLab Runner
+  ansible.builtin.systemd:
+    name: "{{ gitlab_runner_service_name }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Wait for the Runner metrics endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ gitlab_runner_metrics_port }}/metrics"
+    status_code: 200
+    return_content: false
+  register: gitlab_runner_metrics
+  retries: 12
+  delay: 5
+  until: gitlab_runner_metrics.status == 200
+  when: not ansible_check_mode
+
+- name: Verify the Runner authentication token with HamGit
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/docker
+      - exec
+      - "{{ gitlab_runner_container_name }}"
+      - gitlab-runner
+      - verify
+      - --config
+      - /etc/gitlab-runner/config.toml
+  register: gitlab_runner_verify
+  changed_when: false
+  retries: 6
+  delay: 5
+  until: gitlab_runner_verify.rc == 0
+  when: not ansible_check_mode

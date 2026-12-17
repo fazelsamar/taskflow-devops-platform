@@ -1,0 +1,77 @@
+---
+- name: Wait for the worker Node object to exist
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - get
+      - "node/{{ inventory_hostname }}"
+  delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+  register: rke2_worker_node_object
+  until: rke2_worker_node_object.rc == 0
+  retries: 60
+  delay: 10
+  changed_when: false
+
+- name: Reconcile the worker role labels
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - label
+      - "node/{{ inventory_hostname }}"
+      - "node-role.kubernetes.io/{{ item }}={{ item }}"
+      - --overwrite
+  delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+  loop: "{{ ['worker'] + rke2_additional_node_roles }}"
+  register: rke2_worker_role_labels
+  changed_when: "'not labeled' not in rke2_worker_role_labels.stdout"
+
+- name: Reconcile additional worker labels
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - label
+      - "node/{{ inventory_hostname }}"
+      - "{{ item }}"
+      - --overwrite
+  delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+  loop: "{{ rke2_additional_node_labels }}"
+  register: rke2_worker_additional_labels
+  changed_when: "'not labeled' not in rke2_worker_additional_labels.stdout"
+
+- name: Read the current worker taints
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - get
+      - node
+      - "{{ inventory_hostname }}"
+      - '-o=jsonpath={range .spec.taints[*]}{.key}={.value}:{.effect}{"\n"}{end}'
+  delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+  register: rke2_worker_current_taints
+  changed_when: false
+  when: rke2_node_taints | length > 0
+
+- name: Reconcile dedicated worker taints
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - taint
+      - node
+      - "{{ inventory_hostname }}"
+      - "{{ item }}"
+      - --overwrite
+  delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+  loop: "{{ rke2_node_taints }}"
+  register: rke2_worker_taints
+  when: item not in rke2_worker_current_taints.stdout_lines
+  changed_when: true

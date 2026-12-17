@@ -1,0 +1,3 @@
+Elasticsearch is managed by ECK as {{ include "elasticsearch.name" . }}.
+The default storage is persistent and uses the ceph-block StorageClass.
+Use values-persistence.example.yaml only to override storage sizing.

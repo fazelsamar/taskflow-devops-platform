@@ -1,0 +1,25 @@
+---
+# Public, non-secret configuration for the dedicated application runner.
+gitlab_runner_url: https://gitlab.example.com/
+gitlab_runner_name: devops-final-project-vmware
+gitlab_runner_auth_token: "{{ GITLAB_RUNNER_AUTH_TOKEN }}"
+
+# The Vagrant VM has 4 vCPU and 8 GiB RAM, enough for two project jobs.
+gitlab_runner_concurrent: 2
+gitlab_runner_request_concurrency: 2
+
+# Keep even unqualified Docker Hub pulls behind the Nexus proxy on this host.
+docker:
+  log_max_file: "5"
+  log_max_size: 100m
+  registry_mirror: https://hub.repo-server.example.com
+  max_concurrent_downloads: 1
+
+gitlab_runner_nexus_username: repo
+gitlab_runner_nexus_password: "{{ NEXUS_REPO_PASSWORD }}"
+gitlab_runner_extra_hosts:
+  - sonarqube.example.com:10.80.0.11
+
+docker_apt_repository_url: https://docker.repo-server.example.com
+docker_apt_repository_username: repo
+docker_apt_repository_password: "{{ NEXUS_REPO_PASSWORD }}"

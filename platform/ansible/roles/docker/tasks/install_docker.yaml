@@ -1,0 +1,70 @@
+---
+- name: Install Docker repository dependencies
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - python3-debian
+    state: present
+    # Refresh only after the managed repository has replaced any stale source.
+    update_cache: false
+
+- name: Create the APT authentication directory
+  ansible.builtin.file:
+    path: /etc/apt/auth.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: docker_apt_repository_username | default('') | length > 0
+
+- name: Configure authenticated Docker APT repository access
+  ansible.builtin.copy:
+    content: >-
+      machine {{ docker_apt_repository_url | urlsplit('hostname') }}
+      login {{ docker_apt_repository_username }}
+      password {{ docker_apt_repository_password }}
+    dest: /etc/apt/auth.conf.d/nexus-docker.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: docker_apt_repository_username | default('') | length > 0
+
+- name: Configure the managed Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types:
+      - deb
+    uris: >-
+      {{ docker_apt_repository_url |
+      default('https://download.docker.com/linux/' ~ (ansible_distribution | lower), true) }}
+    suites:
+      - "{{ ansible_distribution_release }}"
+    components:
+      - stable
+    signed_by: >-
+      {{ docker_apt_repository_signing_key_url |
+      default('https://download.docker.com/linux/' ~ (ansible_distribution | lower) ~ '/gpg', true) }}
+    state: present
+  environment: "{{ proxy_env | default({}, true) }}"
+  register: docker_repository
+
+- name: Install Docker Engine
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+    state: present
+    update_cache: true
+  environment: "{{ proxy_env | default({}, true) }}"
+  when: not (ansible_check_mode and docker_repository.changed)
+
+- name: Start and enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  when: not (ansible_check_mode and docker_repository.changed)

@@ -1,0 +1,10 @@
+{{- if .Values.publicAccess.enabled }}
+Kibana is publicly available at:
+  https://{{ .Values.publicAccess.hostname }}
+
+The public certificate is managed by cert-manager. Sign in as "elastic" with
+the password stored in secret {{ include "kibana.name" . }}-es-elastic-user.
+{{- else }}
+Kibana is available only inside the cluster at:
+  https://{{ include "kibana.name" . }}-kb-http.{{ .Release.Namespace }}.svc:5601
+{{- end }}

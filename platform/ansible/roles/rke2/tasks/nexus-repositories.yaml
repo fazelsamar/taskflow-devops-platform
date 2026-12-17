@@ -1,0 +1,82 @@
+---
+- name: Create APT authentication directory
+  ansible.builtin.file:
+    path: /etc/apt/auth.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure Nexus APT authentication
+  ansible.builtin.template:
+    src: apt-auth.conf.j2
+    dest: /etc/apt/auth.conf.d/nexus.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Check for the Debian deb822 source file
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/debian.sources
+  register: rke2_debian_sources
+
+- name: Back up the Debian deb822 source file
+  ansible.builtin.copy:
+    src: /etc/apt/sources.list.d/debian.sources
+    dest: /etc/apt/sources.list.d/debian.sources.rke2-disabled
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when: rke2_debian_sources.stat.exists
+
+- name: Disable the direct Debian deb822 source file
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/debian.sources
+    state: absent
+  when: rke2_debian_sources.stat.exists
+
+- name: Configure Debian repositories through Nexus
+  ansible.builtin.template:
+    src: apt-sources.list.j2
+    dest: /etc/apt/sources.list
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+
+- name: Install RKE2 operating system dependencies from Nexus
+  ansible.builtin.apt:
+    name: "{{ rke2_required_packages }}"
+    state: present
+    update_cache: true
+    # The role replaces the distribution's original source URLs with Nexus.
+    # A recently refreshed cache for the old URLs is not usable for the new
+    # source names, so this update must not be skipped based on cache age.
+    cache_valid_time: 0
+
+- name: Enable AppArmor
+  ansible.builtin.systemd:
+    name: apparmor
+    enabled: true
+    state: started
+
+- name: Create the RKE2 configuration directory
+  ansible.builtin.file:
+    path: "{{ rke2_config_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Configure containerd registry mirrors through Nexus
+  ansible.builtin.template:
+    src: registries.yaml.j2
+    dest: "{{ rke2_config_directory }}/registries.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart RKE2

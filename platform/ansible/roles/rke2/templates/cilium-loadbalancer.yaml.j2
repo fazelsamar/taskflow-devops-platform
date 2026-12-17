@@ -1,0 +1,28 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: {{ rke2_cilium_lb_pool_name }}
+spec:
+  blocks:
+    - start: {{ rke2_cilium_lb_pool_start | to_json }}
+      stop: {{ rke2_cilium_lb_pool_stop | to_json }}
+{% if rke2_cilium_l2_announcements | bool %}
+---
+apiVersion: cilium.io/v2alpha1
+kind: CiliumL2AnnouncementPolicy
+metadata:
+  name: {{ rke2_cilium_l2_policy_name }}
+spec:
+  nodeSelector:
+    matchLabels:
+      {{ rke2_node_label_prefix }}/rke2-role: worker
+{% if rke2_cilium_l2_interfaces | length > 0 %}
+  interfaces:
+{% for interface in rke2_cilium_l2_interfaces %}
+    - {{ interface | to_json }}
+{% endfor %}
+{% endif %}
+  externalIPs: false
+  loadBalancerIPs: true
+{% endif %}

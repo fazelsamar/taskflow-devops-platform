@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskflow-backend-load-generator
+  namespace: taskflow-production
+  labels:
+    app.kubernetes.io/name: taskflow-backend-load-generator
+    app.kubernetes.io/part-of: autoscaling-test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: taskflow-backend-load-generator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskflow-backend-load-generator
+        app.kubernetes.io/part-of: autoscaling-test
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: load-generator
+          image: docker.io/library/busybox:1.37.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Sending load to http://backend:8000/health/live"
+              while true; do
+                for i in $(seq 1 20); do
+                  (wget -q -T 2 -O /dev/null http://backend:8000/health/live || true) &
+                done
+                wait
+              done
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities:
+              drop:
+                - ALL

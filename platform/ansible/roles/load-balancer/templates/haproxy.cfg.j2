@@ -1,0 +1,126 @@
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+    chroot /var/lib/haproxy
+    stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners
+    stats timeout 30s
+    user haproxy
+    group haproxy
+    daemon
+
+defaults
+    log global
+    mode tcp
+    option dontlognull
+    timeout connect {{ load_balancer_timeouts.connect }}
+    timeout client {{ load_balancer_timeouts.client }}
+    timeout server {{ load_balancer_timeouts.server }}
+    timeout tunnel {{ load_balancer_timeouts.tunnel }}
+
+frontend kubernetes_api
+    bind {{ load_balancer_bind_address }}:{{ load_balancer_kubernetes_api_port }}
+    mode tcp
+    option tcplog
+    timeout client {{ load_balancer_kubernetes_api_timeout }}
+    default_backend kubernetes_control_planes
+
+backend kubernetes_control_planes
+    mode tcp
+    balance roundrobin
+    option tcp-check
+    timeout server {{ load_balancer_kubernetes_api_timeout }}
+{% for backend in load_balancer_control_plane_backends %}
+    server {{ backend.name }} {{ backend.address }}:6443 check inter 3s fall 3 rise 2
+{% endfor %}
+
+frontend rke2_registration
+    bind {{ load_balancer_bind_address }}:{{ load_balancer_rke2_registration_port }}
+    mode tcp
+    option tcplog
+    timeout client {{ load_balancer_rke2_registration_timeout }}
+    default_backend rke2_servers
+
+backend rke2_servers
+    mode tcp
+    balance roundrobin
+    option tcp-check
+    timeout server {{ load_balancer_rke2_registration_timeout }}
+{% for backend in load_balancer_rke2_server_backends %}
+    server {{ backend.name }} {{ backend.address }}:9345 check inter 3s fall 3 rise 2
+{% endfor %}
+
+frontend kubernetes_http
+    bind {{ load_balancer_bind_address }}:{{ load_balancer_http_port }}
+    mode http
+    option httplog
+    acl rancher_host hdr(host) -i {{ load_balancer_rancher_hostname }}
+{% if load_balancer_envoy_enabled | bool %}
+    acl application_host hdr(host) -i {{ load_balancer_application_domain }}
+    acl application_host hdr_end(host) -i .{{ load_balancer_application_domain }}
+    use_backend envoy_http if application_host
+{% endif %}
+    use_backend traefik_http if rancher_host
+    default_backend traefik_http
+
+backend traefik_http
+    mode http
+    balance roundrobin
+    # A TCP handshake is insufficient for a Kubernetes NodePort: a node can
+    # accept the connection while its Cilium service path is broken. Require
+    # an actual HTTP response from Traefik before sending user traffic there.
+    option httpchk GET /
+    http-check expect rstatus (2|3|4)[0-9][0-9]
+{% for backend in load_balancer_worker_backends %}
+    server {{ backend.name }} {{ backend.address }}:{{ load_balancer_traefik_http_node_port }} check inter 3s fall 3 rise 2
+{% endfor %}
+
+frontend kubernetes_https
+    bind {{ load_balancer_bind_address }}:{{ load_balancer_https_port }}
+    mode tcp
+    option tcplog
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req.ssl_hello_type 1 }
+{% if load_balancer_envoy_enabled | bool %}
+    acl application_sni req.ssl_sni -i {{ load_balancer_application_domain }}
+    acl application_sni req.ssl_sni -m end .{{ load_balancer_application_domain }}
+    use_backend envoy_https if application_sni
+{% endif %}
+    acl rancher_sni req.ssl_sni -i {{ load_balancer_rancher_hostname }}
+    use_backend traefik_https if rancher_sni
+    default_backend traefik_https
+
+backend traefik_https
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for backend in load_balancer_worker_backends %}
+    server {{ backend.name }} {{ backend.address }}:{{ load_balancer_traefik_https_node_port }} check inter 3s fall 3 rise 2
+{% endfor %}
+
+{% if load_balancer_envoy_enabled | bool %}
+backend envoy_http
+    mode http
+    balance roundrobin
+    option tcp-check
+{% for backend in load_balancer_worker_backends %}
+    server {{ backend.name }} {{ backend.address }}:{{ load_balancer_envoy_http_node_port }} check inter 3s fall 3 rise 2
+{% endfor %}
+
+backend envoy_https
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for backend in load_balancer_worker_backends %}
+    server {{ backend.name }} {{ backend.address }}:{{ load_balancer_envoy_https_node_port }} check inter 3s fall 3 rise 2
+{% endfor %}
+{% endif %}
+
+{% if load_balancer_stats_enabled | bool %}
+listen statistics
+    bind {{ load_balancer_stats_bind_address }}:{{ load_balancer_stats_port }}
+    mode http
+    stats enable
+    stats uri /stats
+    stats refresh 10s
+    stats auth {{ load_balancer_stats_username }}:{{ load_balancer_stats_password }}
+{% endif %}

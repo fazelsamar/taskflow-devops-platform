@@ -1,0 +1,30 @@
+---
+- name: Wait for the {{ rke2_wait_helm_chart_name }} Helm install job
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - --namespace
+      - kube-system
+      - get
+      - "job/helm-install-{{ rke2_wait_helm_chart_name }}"
+  register: rke2_helm_install_job
+  until: rke2_helm_install_job.rc == 0
+  retries: 60
+  delay: 5
+  changed_when: false
+
+- name: Wait for the {{ rke2_wait_helm_chart_name }} Helm install to complete
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - --namespace
+      - kube-system
+      - wait
+      - "job/helm-install-{{ rke2_wait_helm_chart_name }}"
+      - --for=condition=Complete
+      - "--timeout={{ rke2_addon_install_timeout }}s"
+  changed_when: false

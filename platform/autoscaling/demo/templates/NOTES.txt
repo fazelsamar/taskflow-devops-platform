@@ -1,0 +1,9 @@
+Observe HPA:
+  kubectl -n {{ .Release.Namespace }} get hpa,pods -w
+
+Observe VPA recommendations and applied requests:
+  kubectl -n {{ .Release.Namespace }} describe vpa autoscaling-vpa-demo
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/name=autoscaling-vpa-demo
+
+Enable the in-cluster load generator with:
+  helm upgrade {{ .Release.Name }} platform/autoscaling/demo --namespace {{ .Release.Namespace }} --set loadGenerator.enabled=true

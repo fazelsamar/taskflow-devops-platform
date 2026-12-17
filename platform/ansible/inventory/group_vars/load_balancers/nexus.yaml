@@ -1,0 +1,6 @@
+---
+load_balancer_nexus_username: repo
+load_balancer_nexus_password: "{{ NEXUS_REPO_PASSWORD }}"
+load_balancer_nexus_debian_url: https://debian.repo-server.example.com
+load_balancer_nexus_debian_security_url: >-
+  https://debian-security.repo-server.example.com

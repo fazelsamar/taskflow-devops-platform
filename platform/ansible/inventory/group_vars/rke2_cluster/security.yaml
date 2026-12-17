@@ -1,0 +1,4 @@
+---
+# RKE2_TOKEN and the Nexus password live in the shared encrypted Vault.
+rke2_token: "{{ RKE2_TOKEN }}"
+rke2_rancher_bootstrap_password: "{{ RANCHER_BOOTSTRAP_PASSWORD }}"

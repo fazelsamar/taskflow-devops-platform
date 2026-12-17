@@ -1,0 +1,46 @@
+# Argo CD reads this file. The application pipeline updates only these two tags.
+backendImageTag: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+frontendImageTag: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+backend:
+  replicaCount: 2
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 50
+    targetMemoryUtilizationPercentage: 85
+    behavior:
+      scaleUpPeriodSeconds: 60
+      scaleDownPeriodSeconds: 60
+      scaleDownStabilizationWindowSeconds: 60
+  vpa:
+    enabled: true
+    updateMode: "Off"
+
+frontend:
+  replicaCount: 2
+
+gateway:
+  hostname: taskflow.apps.kuber.example.com
+
+ingress:
+  enabled: true
+  className: traefik
+  hostname: taskflow.apps.kuber.example.com
+
+# Rook/Ceph provides the default RBD StorageClass. The explicit class name keeps
+# this environment deterministic even if the cluster default changes later.
+postgresql:
+  storage:
+    storageClassName: ceph-block
+    size: 5Gi
+  persistence:
+    enabled: true
+
+redis:
+  storage:
+    storageClassName: ceph-block
+    size: 2Gi
+  persistence:
+    enabled: true

@@ -1,0 +1,55 @@
+---
+token: {{ rke2_token | to_json }}
+node-name: {{ inventory_hostname | to_json }}
+node-ip: {{ rke2_node_ip | to_json }}
+disable-default-registry-endpoint: {{ rke2_disable_registry_fallback | bool | lower }}
+node-label:
+  - {{ (rke2_node_label_prefix ~ '/rke2-role=' ~ rke2_role) | to_json }}
+{% for node_label in rke2_additional_node_labels %}
+  - {{ node_label | to_json }}
+{% endfor %}
+
+{% if rke2_role == 'server' %}
+cni: {{ rke2_cni | to_json }}
+cluster-cidr: {{ rke2_cluster_cidr | to_json }}
+service-cidr: {{ rke2_service_cidr | to_json }}
+cluster-dns: {{ rke2_cluster_dns | to_json }}
+cluster-domain: {{ rke2_cluster_domain | to_json }}
+write-kubeconfig-mode: "0600"
+disable-kube-proxy: {{ rke2_disable_kube_proxy | bool | lower }}
+{% if rke2_disabled_components | length > 0 %}
+disable:
+{% for component in rke2_disabled_components %}
+  - {{ component | to_json }}
+{% endfor %}
+{% endif %}
+{% endif %}
+
+{% if rke2_role == 'server' %}
+{% if inventory_hostname != rke2_bootstrap_server_host %}
+server: {{ ('https://' ~ rke2_control_plane_registration_address ~ ':9345') | to_json }}
+{% endif %}
+etcd-snapshot-schedule-cron: {{ rke2_etcd_snapshot_schedule_cron | to_json }}
+etcd-snapshot-retention: {{ rke2_etcd_snapshot_retention | int }}
+etcd-snapshot-compress: {{ rke2_etcd_snapshot_compress | bool | lower }}
+{% if rke2_server_node_taints | length > 0 %}
+node-taint:
+{% for taint in rke2_server_node_taints %}
+  - {{ taint | to_json }}
+{% endfor %}
+{% endif %}
+{% if rke2_api_tls_sans | length > 0 %}
+tls-san:
+{% for san in rke2_api_tls_sans %}
+  - {{ san | to_json }}
+{% endfor %}
+{% endif %}
+{% elif rke2_role == 'worker' %}
+server: {{ ('https://' ~ rke2_control_plane_registration_address ~ ':9345') | to_json }}
+{% if rke2_node_taints | length > 0 %}
+node-taint:
+{% for taint in rke2_node_taints %}
+  - {{ taint | to_json }}
+{% endfor %}
+{% endif %}
+{% endif %}

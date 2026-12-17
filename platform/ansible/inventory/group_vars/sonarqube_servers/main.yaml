@@ -1,0 +1,32 @@
+---
+sonarqube_database_password: "{{ SONARQUBE_DB_PASSWORD }}"
+sonarqube_admin_password: "{{ SONARQUBE_ADMIN_PASSWORD }}"
+sonarqube_auth_jwt_secret: "{{ SONARQUBE_AUTH_JWT_SECRET }}"
+sonarqube_arvancloud_api_key: "{{ ARVANCLOUD_API_KEY }}"
+
+sonarqube_nexus_username: repo
+sonarqube_nexus_password: "{{ NEXUS_REPO_PASSWORD }}"
+
+# Projects provisioned through the SonarQube Web API. These keys must match
+# app/back/sonar-project.properties and app/front/sonar-project.properties.
+sonarqube_projects:
+  - key: devops-bootcamp-final-project-backend
+    name: DevOps Bootcamp Final Project - Backend
+    token_name: gitlab-ci-backend
+    token_variable: SONAR_BACKEND_TOKEN
+  - key: devops-bootcamp-final-project-frontend
+    name: DevOps Bootcamp Final Project - Frontend
+    token_name: gitlab-ci-frontend
+    token_variable: SONAR_FRONTEND_TOKEN
+
+docker_apt_repository_url: https://docker.repo-server.example.com
+docker_apt_repository_username: repo
+docker_apt_repository_password: "{{ NEXUS_REPO_PASSWORD }}"
+
+# Keep unqualified Docker Hub pulls behind Nexus on this VM too.
+docker:
+  log_max_file: "5"
+  log_max_size: 100m
+  registry_mirror: https://hub.repo-server.example.com
+  # Large SonarQube layers can saturate the Nexus proxy on first cache fill.
+  max_concurrent_downloads: 1

@@ -1,0 +1,10 @@
+# First-install profile. It installs only the Rook operator and all Rook/CSI
+# CRDs. Run a normal upgrade with values.yaml after the CRDs are Established.
+rookOperator:
+  enabled: true
+
+cephCsiDrivers:
+  enabled: false
+
+rookCluster:
+  enabled: false

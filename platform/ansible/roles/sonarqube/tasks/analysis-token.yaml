@@ -1,0 +1,90 @@
+---
+- name: Locate the managed analysis token
+  ansible.builtin.set_fact:
+    sonarqube_matching_tokens: >-
+      {{ sonarqube_existing_tokens.json.userTokens
+         | selectattr('name', 'equalto', sonarqube_token_project.token_name)
+         | list }}
+    sonarqube_token_output_file: >-
+      {{ sonarqube_analysis_token_output_dir }}/{{ sonarqube_token_project.token_variable }}
+  no_log: true
+
+- name: Check the local analysis-token file
+  ansible.builtin.stat:
+    path: "{{ sonarqube_token_output_file }}"
+  register: sonarqube_local_token_file
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Refuse an implicit token rotation when the local copy is missing
+  ansible.builtin.fail:
+    msg: >-
+      SonarQube token {{ sonarqube_token_project.token_name }} already exists, but
+      {{ sonarqube_token_output_file }} is missing. SonarQube cannot reveal an
+      existing token. Set sonarqube_rotate_analysis_tokens=true for one run to
+      revoke and replace the project token deliberately.
+  when:
+    - sonarqube_matching_tokens | length > 0
+    - not sonarqube_local_token_file.stat.exists
+    - not sonarqube_rotate_analysis_tokens | bool
+
+- name: Revoke the managed analysis token for explicit rotation
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/user_tokens/revoke"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      login: admin
+      name: "{{ sonarqube_token_project.token_name }}"
+    status_code: 204
+  changed_when: true
+  when:
+    - sonarqube_matching_tokens | length > 0
+    - sonarqube_rotate_analysis_tokens | bool
+  no_log: true
+
+- name: Generate the project-scoped analysis token
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/user_tokens/generate"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      login: admin
+      name: "{{ sonarqube_token_project.token_name }}"
+      type: PROJECT_ANALYSIS_TOKEN
+      projectKey: "{{ sonarqube_token_project.key }}"
+    status_code: 200
+    return_content: true
+  changed_when: true
+  register: sonarqube_generated_token
+  when:
+    - sonarqube_matching_tokens | length == 0 or sonarqube_rotate_analysis_tokens | bool
+  no_log: true
+
+- name: Save the generated token for the HamGit CI variable
+  ansible.builtin.copy:
+    content: "{{ sonarqube_generated_token.json.token }}\n"
+    dest: "{{ sonarqube_token_output_file }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  when: sonarqube_generated_token is not skipped
+  no_log: true
+
+- name: Verify the local analysis-token file exists
+  ansible.builtin.stat:
+    path: "{{ sonarqube_token_output_file }}"
+  register: sonarqube_verified_token_file
+  delegate_to: localhost
+  become: false
+  failed_when: >-
+    not sonarqube_verified_token_file.stat.exists
+    or sonarqube_verified_token_file.stat.size | int < 10
+  no_log: true

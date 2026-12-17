@@ -1,0 +1,115 @@
+---
+- name: Validate RKE2 role inputs
+  ansible.builtin.assert:
+    that:
+      - rke2_role in ['server', 'worker']
+      - ansible_os_family == 'Debian'
+      - ansible_distribution_major_version == '13'
+      - ansible_distribution_release in rke2_supported_debian_suites
+      - ansible_architecture == 'x86_64'
+      - ansible_host is defined
+      - rke2_node_ip | length > 0
+      - rke2_token is defined
+      - rke2_token | length >= 16
+      - rke2_nexus_password is defined
+      - rke2_nexus_password | length > 0
+      - groups['rke2_control_plane'] | length >= 1
+      - groups['rke2_workers'] | length >= 1
+      - >-
+        groups['load_balancers'] | default([]) | length == 0
+        or hostvars[groups['load_balancers'][0]].load_balancer_private_ip is defined
+      - not rke2_cilium_kube_proxy_replacement | bool or rke2_cni == 'cilium'
+      - >-
+        not rke2_cilium_kube_proxy_replacement | bool
+        or rke2_disable_kube_proxy | bool
+      - >-
+        not rke2_cilium_l2_announcements | bool
+        or rke2_cilium_kube_proxy_replacement | bool
+      - >-
+        not rke2_cilium_lb_ipam_enabled | bool
+        or (rke2_cilium_lb_pool_start | length > 0 and
+            rke2_cilium_lb_pool_stop | length > 0)
+      - rke2_etcd_snapshot_retention | int > 0
+      - >-
+        not rke2_addons_enabled | bool
+        or not rke2_rancher_enabled | bool
+        or rke2_rancher_bootstrap_password | length > 0
+    fail_msg: >-
+      This role requires Debian 13/trixie and a valid RKE2 topology. Add
+      RKE2_TOKEN, NEXUS_REPO_PASSWORD, and RANCHER_BOOTSTRAP_PASSWORD to
+      inventory/group_vars/all/vault.yaml.
+  no_log: true
+
+- name: Select the role-specific practical hardware minimums
+  ansible.builtin.set_fact:
+    rke2_effective_minimum_vcpus: >-
+      {{ rke2_server_minimum_vcpus
+         if rke2_role == 'server' else rke2_minimum_vcpus }}
+    rke2_effective_minimum_memory_mb: >-
+      {{ rke2_server_minimum_memory_mb
+         if rke2_role == 'server' else rke2_minimum_memory_mb }}
+  changed_when: false
+
+- name: Validate the kernel required by Cilium kube-proxy replacement
+  ansible.builtin.assert:
+    that:
+      - ansible_kernel is version('5.8', '>=')
+    fail_msg: >-
+      Cilium kube-proxy replacement requires Linux kernel 5.8 or newer;
+      this node reports {{ ansible_kernel }}.
+  when: rke2_cilium_kube_proxy_replacement | bool
+
+- name: Enforce the configured RKE2 hardware minimums
+  ansible.builtin.assert:
+    that:
+      - ansible_processor_vcpus | int >= rke2_effective_minimum_vcpus | int
+      - ansible_memtotal_mb | int >= rke2_effective_minimum_memory_mb | int
+    fail_msg: >-
+      {{ inventory_hostname }} has {{ ansible_processor_vcpus }} vCPU and
+      {{ ansible_memtotal_mb }} MB RAM; the configured minimum is
+      {{ rke2_effective_minimum_vcpus }} vCPU and
+      {{ rke2_effective_minimum_memory_mb }} MB RAM.
+  when: rke2_enforce_minimum_hardware | bool
+
+- name: Warn when a node is below the RKE2 hardware minimums
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ inventory_hostname }} has {{ ansible_processor_vcpus }} vCPU
+      and {{ ansible_memtotal_mb }} MB RAM. The practical project minimum for
+      role {{ rke2_role }} is {{ rke2_effective_minimum_vcpus }} vCPU and
+      {{ rke2_effective_minimum_memory_mb }} MB RAM.
+  when:
+    - not rke2_enforce_minimum_hardware | bool
+    - >-
+      ansible_processor_vcpus | int < rke2_effective_minimum_vcpus | int
+      or ansible_memtotal_mb | int < rke2_effective_minimum_memory_mb | int
+
+- name: Select the Debian suite served through Nexus
+  ansible.builtin.set_fact:
+    rke2_debian_suite: "{{ ansible_distribution_release }}"
+  changed_when: false
+
+- name: Validate a new dedicated storage worker
+  ansible.builtin.import_tasks: storage-prerequisites.yaml
+  when:
+    - inventory_hostname in (groups['rke2_storage_workers'] | default([]))
+    - rke2_validate_storage_device | bool
+
+- name: Prepare the operating system for RKE2
+  ansible.builtin.import_tasks: prerequisites.yaml
+
+- name: Configure Nexus package and registry access
+  ansible.builtin.import_tasks: nexus-repositories.yaml
+
+- name: Download and install RKE2 from Nexus
+  ansible.builtin.import_tasks: install.yaml
+
+- name: Configure the RKE2 node
+  ansible.builtin.import_tasks: configure.yaml
+
+- name: Start the RKE2 node
+  ansible.builtin.import_tasks: start.yaml
+
+- name: Reconcile Kubernetes metadata for worker nodes
+  ansible.builtin.import_tasks: node-metadata.yaml
+  when: rke2_role == 'worker'

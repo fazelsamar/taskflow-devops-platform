@@ -1,0 +1,11 @@
+The Prometheus monitoring stack has been rendered for {{ .Values.clusterName }}.
+
+Core monitoring workloads require a Ready node with:
+  label: lab.example.com/workload=observability
+  taint: lab.example.com/workload=observability:NoSchedule
+
+Until the observability worker is Ready, Prometheus, Alertmanager, Grafana, kube-state-metrics
+and the operator are expected to remain Pending. Node exporter is intentionally
+scheduled on every Linux node.
+
+Persistent volumes use the ceph-block StorageClass by default.

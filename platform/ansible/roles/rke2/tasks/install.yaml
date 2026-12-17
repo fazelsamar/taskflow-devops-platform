@@ -1,0 +1,165 @@
+---
+- name: Create RKE2 artifact directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ rke2_artifact_directory }}"
+    - "{{ rke2_image_directory }}"
+
+- name: Build the encoded RKE2 release URL
+  ansible.builtin.set_fact:
+    rke2_release_url: >-
+      {{ rke2_nexus_rke2_url }}/{{ rke2_version | replace('+', '%2B') }}
+
+- name: Download the RKE2 installer from Nexus
+  ansible.builtin.get_url:
+    url: "{{ rke2_nexus_rke2_url }}/install.sh"
+    dest: "{{ rke2_artifact_directory }}/install.sh"
+    owner: root
+    group: root
+    mode: "0700"
+    url_username: "{{ rke2_nexus_username }}"
+    url_password: "{{ rke2_nexus_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ rke2_validate_nexus_certs }}"
+    timeout: "{{ rke2_download_timeout }}"
+  no_log: true
+
+- name: Download the RKE2 checksum manifest from Nexus
+  ansible.builtin.get_url:
+    url: "{{ rke2_release_url }}/sha256sum-{{ rke2_architecture }}.txt"
+    dest: "{{ rke2_artifact_directory }}/sha256sum-{{ rke2_architecture }}.txt"
+    owner: root
+    group: root
+    mode: "0600"
+    url_username: "{{ rke2_nexus_username }}"
+    url_password: "{{ rke2_nexus_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ rke2_validate_nexus_certs }}"
+    timeout: "{{ rke2_download_timeout }}"
+  no_log: true
+
+- name: Download the RKE2 binary archive from Nexus
+  ansible.builtin.get_url:
+    url: "{{ rke2_release_url }}/rke2.linux-{{ rke2_architecture }}.tar.gz"
+    dest: >-
+      {{ rke2_artifact_directory }}/rke2.linux-{{ rke2_architecture }}.tar.gz
+    owner: root
+    group: root
+    mode: "0600"
+    url_username: "{{ rke2_nexus_username }}"
+    url_password: "{{ rke2_nexus_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ rke2_validate_nexus_certs }}"
+    timeout: "{{ rke2_download_timeout }}"
+  no_log: true
+
+- name: Download the RKE2 core and Cilium image archives from Nexus
+  ansible.builtin.get_url:
+    url: "{{ rke2_release_url }}/{{ item }}"
+    dest: "{{ rke2_image_directory }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+    url_username: "{{ rke2_nexus_username }}"
+    url_password: "{{ rke2_nexus_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ rke2_validate_nexus_certs }}"
+    timeout: "{{ rke2_download_timeout }}"
+  loop: "{{ rke2_airgap_image_archives }}"
+  no_log: true
+
+- name: Read the RKE2 checksum manifest
+  ansible.builtin.slurp:
+    src: "{{ rke2_artifact_directory }}/sha256sum-{{ rke2_architecture }}.txt"
+  register: rke2_checksum_manifest
+
+- name: Calculate the checksum of the RKE2 binary archive
+  ansible.builtin.stat:
+    path: >-
+      {{ rke2_artifact_directory }}/rke2.linux-{{ rke2_architecture }}.tar.gz
+    checksum_algorithm: sha256
+  register: rke2_binary_checksum
+
+- name: Verify the RKE2 binary archive against the official manifest
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rke2_checksum_manifest.content | b64decode)
+        is search('(?m)^' ~ rke2_binary_checksum.stat.checksum ~ '\\s+\\*?' ~
+                  (('rke2.linux-' ~ rke2_architecture ~ '.tar.gz') |
+                   regex_escape) ~ '$')
+    fail_msg: "Checksum verification failed for the RKE2 binary archive"
+
+- name: Calculate checksums of the RKE2 image archives
+  ansible.builtin.stat:
+    path: "{{ rke2_image_directory }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: "{{ rke2_airgap_image_archives }}"
+  register: rke2_image_checksums
+
+- name: Verify the RKE2 image archives against the official manifest
+  ansible.builtin.assert:
+    that:
+      - >-
+        (rke2_checksum_manifest.content | b64decode)
+        is search('(?m)^' ~ item.stat.checksum ~ '\\s+\\*?' ~
+                  (item.item | regex_escape) ~ '$')
+    fail_msg: "Checksum verification failed for {{ item.item }}"
+  loop: "{{ rke2_image_checksums.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Read the installed RKE2 version marker
+  ansible.builtin.slurp:
+    src: "{{ rke2_install_marker }}"
+  register: rke2_installed_version_file
+  failed_when: false
+  changed_when: false
+
+- name: Determine whether RKE2 must be installed or upgraded
+  ansible.builtin.set_fact:
+    rke2_install_required: >-
+      {{
+        rke2_installed_version_file.content is not defined
+        or (rke2_installed_version_file.content | b64decode | trim)
+           != rke2_version
+      }}
+
+- name: Read installed service units
+  ansible.builtin.service_facts:
+
+- name: Stop RKE2 before an upgrade
+  ansible.builtin.systemd:
+    name: "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+    state: stopped
+  when:
+    - rke2_install_required | bool
+    - >-
+      ('rke2-' ~ ('agent' if rke2_role == 'worker' else 'server') ~
+       '.service') in ansible_facts.services
+
+- name: Install RKE2 from verified local artifacts
+  ansible.builtin.command:
+    argv:
+      - "{{ rke2_artifact_directory }}/install.sh"
+  environment:
+    INSTALL_RKE2_ARTIFACT_PATH: "{{ rke2_artifact_directory }}"
+    INSTALL_RKE2_METHOD: tar
+    INSTALL_RKE2_TYPE: "{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+    INSTALL_RKE2_VERSION: "{{ rke2_version }}"
+  when: rke2_install_required | bool
+  changed_when: true
+
+- name: Record the installed RKE2 version
+  ansible.builtin.copy:
+    dest: "{{ rke2_install_marker }}"
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ rke2_version }}\n"
+  when: rke2_install_required | bool

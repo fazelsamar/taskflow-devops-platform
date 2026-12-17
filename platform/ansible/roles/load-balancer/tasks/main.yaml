@@ -1,0 +1,202 @@
+---
+- name: Validate the load-balancer host and topology
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == 'Debian'
+      - ansible_distribution_major_version == '13'
+      - ansible_distribution_release == 'trixie'
+      - ansible_architecture == 'x86_64'
+      - groups['rke2_control_plane'] | length >= 1
+      - groups['rke2_workers'] | length >= 1
+      - load_balancer_nexus_password | length > 0
+      - load_balancer_rancher_hostname | length > 0
+      - load_balancer_application_domain | length > 0
+      - load_balancer_traefik_http_node_port | int > 0
+      - load_balancer_traefik_https_node_port | int > 0
+      - >-
+        not load_balancer_envoy_enabled | bool
+        or (load_balancer_envoy_http_node_port | int > 0 and
+            load_balancer_envoy_https_node_port | int > 0)
+      - >-
+        not load_balancer_stats_enabled | bool
+        or load_balancer_stats_password | length >= 12
+    fail_msg: >-
+      The HAProxy role requires Debian 13, at least one control plane and one
+      worker, Nexus credentials, and valid NodePorts. Enable Envoy only after
+      both of its data-plane NodePorts are known.
+  no_log: true
+
+- name: Enforce the configured load-balancer hardware minimums
+  ansible.builtin.assert:
+    that:
+      - ansible_processor_vcpus | int >= load_balancer_minimum_vcpus | int
+      - ansible_memtotal_mb | int >= load_balancer_minimum_memory_mb | int
+    fail_msg: >-
+      {{ inventory_hostname }} has {{ ansible_processor_vcpus }} vCPU and
+      {{ ansible_memtotal_mb }} MB RAM; HAProxy is configured to require at
+      least {{ load_balancer_minimum_vcpus }} vCPU and
+      {{ load_balancer_minimum_memory_mb }} MB RAM.
+  when: load_balancer_enforce_minimum_hardware | bool
+
+- name: Require private addresses for every control-plane backend
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].rke2_node_ip is defined
+      - hostvars[item].rke2_node_ip | length > 0
+    fail_msg: >-
+      Define rke2_node_ip for {{ item }}. HAProxy must use the Arvan private
+      network for Kubernetes backend traffic.
+  loop: "{{ groups['rke2_control_plane'] }}"
+
+- name: Require private addresses for every RKE2 server backend
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].rke2_node_ip is defined
+      - hostvars[item].rke2_node_ip | length > 0
+    fail_msg: >-
+      Define rke2_node_ip for {{ item }}. The stable RKE2 registration endpoint
+      must reach every etcd and control-plane server over the private network.
+  loop: "{{ groups['rke2_servers'] }}"
+
+- name: Require private addresses for every worker backend
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].rke2_node_ip is defined
+      - hostvars[item].rke2_node_ip | length > 0
+    fail_msg: >-
+      Define rke2_node_ip for {{ item }}. HAProxy must use the Arvan private
+      network for Kubernetes backend traffic.
+  loop: "{{ groups['rke2_workers'] }}"
+
+- name: Warn when the load balancer is below the practical minimum
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: {{ inventory_hostname }} has {{ ansible_processor_vcpus }} vCPU
+      and {{ ansible_memtotal_mb }} MB RAM. Use at least 1 vCPU and 512 MB;
+      1 GB RAM is recommended for Debian 13 operational headroom.
+  when:
+    - not load_balancer_enforce_minimum_hardware | bool
+    - >-
+      ansible_processor_vcpus | int < load_balancer_minimum_vcpus | int
+      or ansible_memtotal_mb | int < load_balancer_minimum_memory_mb | int
+
+- name: Build the Kubernetes API backend list
+  ansible.builtin.set_fact:
+    load_balancer_control_plane_backends: >-
+      {{ (load_balancer_control_plane_backends | default([])) +
+         [{'name': item,
+           'address': hostvars[item].rke2_node_ip |
+             default(hostvars[item].ansible_host, true)}] }}
+  loop: "{{ groups['rke2_control_plane'] }}"
+  changed_when: false
+
+- name: Build the Kubernetes worker backend list
+  ansible.builtin.set_fact:
+    load_balancer_worker_backends: >-
+      {{ (load_balancer_worker_backends | default([])) +
+         [{'name': item,
+           'address': hostvars[item].rke2_node_ip |
+             default(hostvars[item].ansible_host, true)}] }}
+  loop: >-
+    {{ load_balancer_ingress_hosts
+       if load_balancer_ingress_hosts | length > 0
+       else groups['rke2_workers'] }}
+  changed_when: false
+
+- name: Build the RKE2 registration backend list
+  ansible.builtin.set_fact:
+    load_balancer_rke2_server_backends: >-
+      {{ (load_balancer_rke2_server_backends | default([])) +
+         [{'name': item,
+           'address': hostvars[item].rke2_node_ip |
+             default(hostvars[item].ansible_host, true)}] }}
+  loop: "{{ groups['rke2_servers'] }}"
+  changed_when: false
+
+- name: Create the APT authentication directory
+  ansible.builtin.file:
+    path: /etc/apt/auth.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure Nexus APT authentication
+  ansible.builtin.template:
+    src: apt-auth.conf.j2
+    dest: /etc/apt/auth.conf.d/nexus.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Check for the Debian deb822 source file
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/debian.sources
+  register: load_balancer_debian_sources
+
+- name: Back up the Debian deb822 source file
+  ansible.builtin.copy:
+    src: /etc/apt/sources.list.d/debian.sources
+    dest: /etc/apt/sources.list.d/debian.sources.load-balancer-disabled
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  when: load_balancer_debian_sources.stat.exists
+
+- name: Disable direct Debian repositories
+  ansible.builtin.file:
+    path: /etc/apt/sources.list.d/debian.sources
+    state: absent
+  when: load_balancer_debian_sources.stat.exists
+
+- name: Configure Debian 13 repositories through Nexus
+  ansible.builtin.template:
+    src: apt-sources.list.j2
+    dest: /etc/apt/sources.list
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+
+- name: Install HAProxy from Nexus
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - haproxy
+    state: present
+    update_cache: true
+    cache_valid_time: 0
+
+- name: Configure HAProxy for Kubernetes entry traffic
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: "0640"
+    backup: true
+    validate: /usr/sbin/haproxy -c -f %s
+  notify: Reload HAProxy
+
+- name: Apply pending HAProxy configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start HAProxy
+  ansible.builtin.systemd:
+    name: haproxy
+    enabled: true
+    state: started
+
+- name: Wait for the public HAProxy listeners
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ item }}"
+    timeout: 30
+  loop:
+    - "{{ load_balancer_http_port }}"
+    - "{{ load_balancer_https_port }}"
+    - "{{ load_balancer_kubernetes_api_port }}"
+    - "{{ load_balancer_rke2_registration_port }}"

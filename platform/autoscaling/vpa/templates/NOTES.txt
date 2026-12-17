@@ -1,0 +1,8 @@
+Vertical Pod Autoscaler is installed in {{ .Release.Namespace }}.
+
+Verify the controllers and the one-minute reconciliation intervals:
+  kubectl -n {{ .Release.Namespace }} get pods \
+    -l app.kubernetes.io/name=vertical-pod-autoscaler
+  kubectl get crd verticalpodautoscalers.autoscaling.k8s.io
+  kubectl -n {{ .Release.Namespace }} get deploy \
+    -l app.kubernetes.io/name=vertical-pod-autoscaler -o yaml

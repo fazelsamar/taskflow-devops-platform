@@ -1,0 +1,83 @@
+---
+- name: Render and validate the HAProxy template
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../roles/load-balancer/defaults/main.yaml
+  vars:
+    load_balancer_rancher_hostname: rancher.kuber.example.test
+    load_balancer_application_domain: apps.kuber.example.test
+    load_balancer_envoy_enabled: true
+    load_balancer_envoy_http_node_port: 31080
+    load_balancer_envoy_https_node_port: 31443
+    load_balancer_control_plane_backends:
+      - name: master1
+        address: 10.80.0.37
+      - name: master2
+        address: 10.80.0.38
+      - name: master3
+        address: 10.80.0.39
+    load_balancer_rke2_server_backends:
+      - name: master1
+        address: 10.80.0.37
+      - name: master2
+        address: 10.80.0.38
+      - name: master3
+        address: 10.80.0.39
+    load_balancer_worker_backends:
+      - name: worker1
+        address: 10.80.0.40
+      - name: worker2
+        address: 10.80.0.41
+  tasks:
+    - name: Enable the test routes after loading role defaults
+      ansible.builtin.set_fact:
+        load_balancer_rancher_hostname: rancher.kuber.example.test
+        load_balancer_application_domain: apps.kuber.example.test
+        load_balancer_envoy_enabled: true
+        load_balancer_envoy_http_node_port: 31080
+        load_balancer_envoy_https_node_port: 31443
+
+    - name: Render the HAProxy configuration
+      ansible.builtin.template:
+        src: ../roles/load-balancer/templates/haproxy.cfg.j2
+        dest: /tmp/haproxy.test.cfg
+        mode: "0600"
+
+    - name: Read the rendered HAProxy configuration
+      ansible.builtin.slurp:
+        src: /tmp/haproxy.test.cfg
+      register: rendered_haproxy
+
+    - name: Verify every listener and backend was rendered
+      ansible.builtin.assert:
+        that:
+          - "'bind 0.0.0.0:80' in (rendered_haproxy.content | b64decode)"
+          - "'bind 0.0.0.0:443' in (rendered_haproxy.content | b64decode)"
+          - "'bind 0.0.0.0:6443' in (rendered_haproxy.content | b64decode)"
+          - "'bind 0.0.0.0:9345' in (rendered_haproxy.content | b64decode)"
+          - >-
+            ((rendered_haproxy.content | b64decode) |
+            regex_search('frontend kubernetes_api[\\s\\S]*timeout client 1h'))
+            is not none
+          - >-
+            ((rendered_haproxy.content | b64decode) |
+            regex_search('backend kubernetes_control_planes[\\s\\S]*timeout server 1h'))
+            is not none
+          - >-
+            ((rendered_haproxy.content | b64decode) |
+            regex_search('frontend rke2_registration[\\s\\S]*timeout client 1h'))
+            is not none
+          - >-
+            ((rendered_haproxy.content | b64decode) |
+            regex_search('backend rke2_servers[\\s\\S]*timeout server 1h'))
+            is not none
+          - "'10.80.0.37:6443' in (rendered_haproxy.content | b64decode)"
+          - "'10.80.0.39:6443' in (rendered_haproxy.content | b64decode)"
+          - "'10.80.0.38:9345' in (rendered_haproxy.content | b64decode)"
+          - "'10.80.0.39:9345' in (rendered_haproxy.content | b64decode)"
+          - "'10.80.0.40:30080' in (rendered_haproxy.content | b64decode)"
+          - "'10.80.0.41:31443' in (rendered_haproxy.content | b64decode)"
+          - "'option httpchk GET /' in (rendered_haproxy.content | b64decode)"
+          - "'http-check expect rstatus (2|3|4)[0-9][0-9]' in (rendered_haproxy.content | b64decode)"

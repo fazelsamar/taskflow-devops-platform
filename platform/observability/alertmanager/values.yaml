@@ -1,0 +1,83 @@
+# This is a kube-prometheus-stack values overlay. Apply it together with the
+# parent chart in ../prometheus.
+kube-prometheus-stack:
+  alertmanager:
+    enabled: true
+    ingress:
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-production
+        traefik.ingress.kubernetes.io/router.middlewares: monitoring-monitoring-ui-basic-auth@kubernetescrd
+      hosts:
+        - alertmanager.kuber.example.com
+      paths:
+        - /
+      pathType: Prefix
+      tls:
+        - secretName: alertmanager-public-tls
+          hosts:
+            - alertmanager.kuber.example.com
+    config:
+      global:
+        resolve_timeout: 5m
+      inhibit_rules:
+        - source_matchers:
+            - severity = critical
+          target_matchers:
+            - severity =~ warning|info
+          equal:
+            - namespace
+            - alertname
+        - source_matchers:
+            - severity = warning
+          target_matchers:
+            - severity = info
+          equal:
+            - namespace
+            - alertname
+      route:
+        group_by:
+          - alertname
+          - namespace
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 12h
+        receiver: "null"
+        routes:
+          - receiver: "null"
+            matchers:
+              - alertname = "Watchdog"
+      receivers:
+        - name: "null"
+    alertmanagerSpec:
+      replicas: 1
+      externalUrl: https://alertmanager.kuber.example.com
+      retention: 120h
+      nodeSelector:
+        lab.example.com/workload: observability
+      tolerations:
+        - key: lab.example.com/workload
+          operator: Equal
+          value: observability
+          effect: NoSchedule
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      podAntiAffinity: ""
+      persistentVolumeClaimRetentionPolicy:
+        whenDeleted: Retain
+        whenScaled: Retain
+      storage:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: ceph-block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 2Gi

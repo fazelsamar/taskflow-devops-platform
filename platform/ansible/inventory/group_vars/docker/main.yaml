@@ -1,0 +1,12 @@
+---
+# Variables for hosts that use the independent docker role.
+# http proxy
+# http_proxy: http://192.0.2.10:8520
+
+# docker variables
+docker:
+  # http_proxy: "{{ http_proxy }}"
+  # no_proxy: localhost,127.0.0.1,hub.hamdocker.ir
+  log_max_file: "5"
+  log_max_size: 100m
+  registry_mirror: https://docker.arvancloud.ir

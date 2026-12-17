@@ -1,0 +1,6 @@
+---
+- name: Pull required container images
+  ansible.builtin.import_tasks: image-pull.yaml
+
+- name: Configure and start repository services
+  ansible.builtin.import_tasks: repo-setup.yaml

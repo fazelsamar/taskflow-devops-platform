@@ -1,0 +1,15 @@
+---
+- name: Install the Python dependency for Docker modules
+  ansible.builtin.apt:
+    name: python3-requests
+    state: present
+    update_cache: true
+    lock_timeout: 120
+
+- name: Pull repository service images
+  community.docker.docker_image_pull:
+    name: "{{ item }}"
+  loop:
+    - "{{ TRAEFIK_IMAGE }}:{{ TRAEFIK_VERSION }}"
+    - "{{ NEXUS_IMAGE }}:{{ NEXUS_VERSION }}"
+    - "{{ MINIO_IMAGE }}:{{ MINIO_VERSION }}"

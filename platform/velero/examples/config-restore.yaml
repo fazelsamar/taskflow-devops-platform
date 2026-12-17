@@ -1,0 +1,10 @@
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: cluster-config-demo-restore
+  namespace: velero
+spec:
+  backupName: cluster-config-demo
+  includedNamespaces:
+    - velero-config-demo
+  restorePVs: false

@@ -1,0 +1,26 @@
+---
+- name: Install Kubernetes platform add-ons after worker enrollment
+  hosts: rke2_control_plane
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for every configured worker to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - "node/{{ item }}"
+          - --for=condition=Ready
+          - --timeout=900s
+      loop: "{{ groups['rke2_workers'] }}"
+      changed_when: false
+      run_once: true
+
+    - name: Install the requested Kubernetes platform add-ons
+      ansible.builtin.include_role:
+        name: rke2
+        tasks_from: addons
+      when: rke2_addons_enabled | bool
+      run_once: true

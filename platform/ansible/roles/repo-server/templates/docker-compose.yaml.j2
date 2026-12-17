@@ -1,0 +1,183 @@
+networks:
+  web_net:
+    external: false
+    name: web_net
+
+volumes:
+  traefik-acme:
+    name: traefik-acme
+  nexus-data:
+    name: nexus-data
+  minio-data:
+    name: "{{ MINIO_DATA_VOLUME }}"
+
+services:
+  traefik:
+    image: "{{TRAEFIK_IMAGE }}:{{TRAEFIK_VERSION}}"
+    restart: always
+    container_name: traefik
+    command:
+      - "--log.level=INFO"
+      - "--log.filepath=/log-file.log"
+      - "--log.format=json"
+      - "--api=true"
+      - "--ping=true"
+      - "--accesslog=true"
+      - "--accesslog.bufferingsize=100"
+      - "--api.insecure=true"
+      - "--providers.docker.endpoint=unix:///var/run/docker.sock"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=web_net"
+      - "--entrypoints.http.address=:80"
+      - "--entrypoints.https.address=:443"
+      - "--metrics.prometheus=true"
+      - "--entryPoints.metrics.address=:8082"
+      - "--metrics.prometheus.entryPoint=metrics"
+      - "--certificatesresolvers.mycert.acme.email={{ TRAEFIK_ACME_EMAIL }}"
+      - "--certificatesresolvers.mycert.acme.storage={{ TRAEFIK_ACME_STORAGE }}"
+      - "--certificatesresolvers.mycert.acme.dnschallenge=true"
+      - "--certificatesresolvers.mycert.acme.dnschallenge.provider={{ TRAEFIK_ACME_DNS_PROVIDER }}"
+      - "--certificatesresolvers.mycert.acme.dnschallenge.resolvers={{ TRAEFIK_ACME_DNS_RESOLVERS }}"
+{% if TRAEFIK_ACME_CA_SERVER | default('') | length > 0 %}
+      - "--certificatesresolvers.mycert.acme.caserver={{ TRAEFIK_ACME_CA_SERVER }}"
+{% endif %}
+      - "--providers.file.filename=/traefik/config.yml"
+    environment:
+      ARVANCLOUD_API_KEY_FILE: /run/secrets/arvancloud_api_key
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik:/traefik
+      - ./secrets/arvancloud_api_key:/run/secrets/arvancloud_api_key:ro
+      - traefik-acme:/acme
+    networks:
+      - web_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web_net"
+      - "traefik.http.routers.traefik.entrypoints=http"
+      - "traefik.http.routers.traefik.rule=Host(`{{ TRAEFIK_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.traefik.middlewares=https-redirect"
+      - "traefik.http.middlewares.https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.web-auth.basicauth.users={{ WEB_AUTH_USER }}:{{ WEB_AUTH_PASS | replace('$', '$$') }}"
+      - "traefik.http.routers.traefik-secure.middlewares=web-auth,security@file,hsts@file"
+      - "traefik.http.routers.traefik-secure.entrypoints=https"
+      - "traefik.http.routers.traefik-secure.rule=Host(`{{ TRAEFIK_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.traefik-secure.tls=true"
+      - "traefik.http.routers.traefik-secure.tls.options=default"
+      - "traefik.http.routers.traefik-secure.tls.certresolver=mycert"
+      - "traefik.http.services.traefik.loadbalancer.server.port=8080"
+
+  nexus:
+    image: "{{ NEXUS_IMAGE }}:{{ NEXUS_VERSION }}"
+    container_name: nexus
+    restart: always
+    depends_on:
+      minio:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - "nexus-data:/nexus-data"
+    networks:
+      - web_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web_net"
+      - "traefik.http.routers.repo.entrypoints=http"
+      - "traefik.http.routers.repo.rule=Host(`{{NEXUS_SUB_DOMAIN}}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.repo.service=repo-secure"
+      - "traefik.http.routers.repo.middlewares=https-redirect"
+      - "traefik.http.routers.repo-secure.entrypoints=https"
+      - "traefik.http.routers.repo-secure.rule=Host(`{{NEXUS_SUB_DOMAIN}}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.repo-secure.tls=true"
+      - "traefik.http.routers.repo-secure.tls.options=default"
+      - "traefik.http.routers.repo-secure.service=repo-secure"
+      - "traefik.http.routers.repo-secure.tls.certresolver=mycert"
+      - "traefik.http.routers.repo-secure.tls.domains[0].main={{ NEXUS_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+      - "traefik.http.routers.repo-secure.tls.domains[0].sans=*.{{ NEXUS_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+      - "traefik.http.routers.repo-secure.middlewares=security@file,hsts@file"
+      - "traefik.http.services.repo-secure.loadbalancer.server.port=8081"
+{% for repository in NEXUS_DOCKER_PROXY_REPOSITORIES + NEXUS_DOCKER_HOSTED_REPOSITORIES %}
+      - "traefik.http.routers.docker-{{ repository.name }}.entrypoints=http"
+      - "traefik.http.routers.docker-{{ repository.name }}.rule=Host(`{{ repository.subdomain }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.docker-{{ repository.name }}.service=docker-{{ repository.name }}"
+      - "traefik.http.routers.docker-{{ repository.name }}.middlewares=https-redirect"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.entrypoints=https"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.rule=Host(`{{ repository.subdomain }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.service=docker-{{ repository.name }}"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.middlewares=hsts@file"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.tls=true"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.tls.options=default"
+      - "traefik.http.routers.docker-{{ repository.name }}-secure.tls.certresolver=mycert"
+      - "traefik.http.services.docker-{{ repository.name }}.loadbalancer.server.port={{ repository.http_port }}"
+{% endfor %}
+{% for repository in NEXUS_APT_PROXY_REPOSITORIES + NEXUS_HELM_GROUP_REPOSITORIES + NEXUS_RAW_GROUP_REPOSITORIES %}
+      - "traefik.http.routers.repository-{{ repository.name }}.entrypoints=http"
+      - "traefik.http.routers.repository-{{ repository.name }}.rule=Host(`{{ repository.subdomain }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.repository-{{ repository.name }}.service=repo-secure"
+      - "traefik.http.routers.repository-{{ repository.name }}.middlewares=https-redirect"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.entrypoints=https"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.rule=Host(`{{ repository.subdomain }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.service=repo-secure"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.middlewares=repository-{{ repository.name }}-path,hsts@file"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.tls=true"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.tls.options=default"
+      - "traefik.http.routers.repository-{{ repository.name }}-secure.tls.certresolver=mycert"
+      - "traefik.http.middlewares.repository-{{ repository.name }}-path.addprefix.prefix=/repository/{{ repository.name }}"
+{% endfor %}
+
+  minio:
+    image: "{{ MINIO_IMAGE }}:{{ MINIO_VERSION }}"
+    container_name: minio
+    restart: always
+    command: server --console-address ":9001" /data
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
+      MINIO_DOMAIN: "{{ MINIO_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+      MINIO_BROWSER_REDIRECT_URL: "https://{{ MINIO_CONSOLE_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+    volumes:
+      - "minio-data:/data"
+      - ./minio:/config:ro
+      - ./secrets/minio_root_user:/run/secrets/minio_root_user:ro
+      - ./secrets/minio_root_password:/run/secrets/minio_root_password:ro
+    networks:
+      - web_net
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=web_net"
+      - "traefik.http.routers.minio.entrypoints=http"
+      - "traefik.http.routers.minio.rule=Host(`{{ MINIO_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.minio.service=minio"
+      - "traefik.http.routers.minio.middlewares=https-redirect"
+      - "traefik.http.routers.minio-secure.entrypoints=https"
+      - "traefik.http.routers.minio-secure.rule=Host(`{{ MINIO_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.minio-secure.service=minio"
+      - "traefik.http.routers.minio-secure.tls=true"
+      - "traefik.http.routers.minio-secure.tls.options=default"
+      - "traefik.http.routers.minio-secure.tls.certresolver=mycert"
+      - "traefik.http.routers.minio-secure.tls.domains[0].main={{ MINIO_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+      - "traefik.http.routers.minio-secure.tls.domains[0].sans=*.{{ MINIO_SUB_DOMAIN }}.{{ DOMAIN_NAME }}"
+      - "traefik.http.routers.minio-secure.middlewares=security@file,hsts@file"
+      - "traefik.http.services.minio.loadbalancer.server.port=9000"
+      - "traefik.http.routers.minio-console.entrypoints=http"
+      - "traefik.http.routers.minio-console.rule=Host(`{{ MINIO_CONSOLE_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.minio-console.service=minio-console"
+      - "traefik.http.routers.minio-console.middlewares=https-redirect"
+      - "traefik.http.routers.minio-console-secure.entrypoints=https"
+      - "traefik.http.routers.minio-console-secure.rule=Host(`{{ MINIO_CONSOLE_SUB_DOMAIN }}.{{ DOMAIN_NAME }}`)"
+      - "traefik.http.routers.minio-console-secure.service=minio-console"
+      - "traefik.http.routers.minio-console-secure.tls=true"
+      - "traefik.http.routers.minio-console-secure.tls.options=default"
+      - "traefik.http.routers.minio-console-secure.tls.certresolver=mycert"
+      - "traefik.http.routers.minio-console-secure.middlewares=security@file,hsts@file"
+      - "traefik.http.services.minio-console.loadbalancer.server.port=9001"

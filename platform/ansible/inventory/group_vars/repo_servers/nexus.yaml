@@ -1,0 +1,162 @@
+---
+# Nexus and Traefik service configuration for the repo_servers group.
+# project directory
+REPO_DIRE_NAME: /var/services
+
+# nexus3, gitlab, and traefik docker image address and version
+NEXUS_IMAGE: sonatype/nexus3
+NEXUS_VERSION: 3.96.2
+TRAEFIK_IMAGE: traefik
+TRAEFIK_VERSION: v3.7.13
+MINIO_IMAGE: minio/minio
+MINIO_VERSION: RELEASE.2025-09-07T16-13-09Z
+
+# Domain and subdomain definition
+DOMAIN_NAME: example.com
+TRAEFIK_SUB_DOMAIN: web.repo-server
+NEXUS_SUB_DOMAIN: repo-server
+MINIO_SUB_DOMAIN: minio.repo-server
+MINIO_CONSOLE_SUB_DOMAIN: minio-console.repo-server
+
+# pass generate with this commands
+# htpasswd -nbs user pass
+WEB_AUTH_USER: admin
+TRAEFIK_ACME_EMAIL: ops@example.com
+TRAEFIK_ACME_DNS_PROVIDER: arvancloud
+TRAEFIK_ACME_DNS_RESOLVERS: 1.1.1.1:53,8.8.8.8:53
+# Leave empty to use the Let's Encrypt production directory.
+TRAEFIK_ACME_CA_SERVER: ""
+TRAEFIK_ACME_STORAGE: /acme/acme.json
+
+# Nexus configuration
+NEXUS_ADMIN_USERNAME: admin
+NEXUS_SERVICE_URL: http://127.0.0.1:8081
+NEXUS_REPO_USERNAME: repo
+NEXUS_REPO_EMAIL: ops@example.com
+DOCKER_REPO_BLOBSTORE: docker-minio
+PACKAGE_REPO_BLOBSTORE: packages-minio
+
+# Nexus stores repository blobs in MinIO. The database and Nexus runtime data
+# remain in nexus-data; MinIO is only the binary object store. The API and
+# Console use separate public hostnames through Traefik.
+MINIO_ENDPOINT: http://minio:9000
+MINIO_SSRF_ALLOWED_DOMAIN: minio
+MINIO_REGION: us-east-1
+MINIO_BUCKET: nexus
+MINIO_DATA_VOLUME: minio-data
+NEXUS_S3_FORCE_PATH_STYLE: true
+
+# Nexus creates these repositories on first startup. They are intentionally
+# absent because this server is dedicated to Kubernetes and Debian artifacts.
+# Groups must be removed before their member repositories.
+NEXUS_REPOSITORIES_ABSENT:
+  - maven-public
+  - nuget-group
+  - maven-releases
+  - maven-snapshots
+  - maven-central
+  - nuget-hosted
+  - nuget.org-proxy
+
+# OCI registries are exposed through Traefik. Nexus connector ports stay
+# internal to the Docker network and are never published on the host.
+NEXUS_DOCKER_PROXY_REPOSITORIES:
+  - name: hub
+    subdomain: hub.repo-server
+    remote_url: https://registry-1.docker.io
+    http_port: 8090
+    index_type: HUB
+  - name: k8s
+    subdomain: k8s.repo-server
+    remote_url: https://registry.k8s.io
+    http_port: 8091
+    index_type: REGISTRY
+  - name: quay
+    subdomain: quay.repo-server
+    remote_url: https://quay.io
+    http_port: 8092
+    index_type: REGISTRY
+  - name: gcr
+    subdomain: gcr.repo-server
+    remote_url: https://gcr.io
+    http_port: 8093
+    index_type: REGISTRY
+  - name: ghcr
+    subdomain: ghcr.repo-server
+    remote_url: https://ghcr.io
+    http_port: 8094
+    index_type: REGISTRY
+  - name: elastic
+    subdomain: elastic.repo-server
+    remote_url: https://docker.elastic.co
+    http_port: 8096
+    index_type: REGISTRY
+
+NEXUS_DOCKER_HOSTED_REPOSITORIES:
+  - name: registry
+    subdomain: registry.repo-server
+    http_port: 8095
+
+NEXUS_APT_PROXY_REPOSITORIES:
+  # These proxies are distribution-agnostic (apt.enforceDistribution=false in
+  # the repo-server role). This project uses Debian 13/trixie, including
+  # updates, backports, and security suites.
+  - name: debian
+    subdomain: debian.repo-server
+    remote_url: https://deb.debian.org/debian/
+  - name: debian-security
+    subdomain: debian-security.repo-server
+    remote_url: https://security.debian.org/debian-security/
+  - name: docker
+    subdomain: docker.repo-server
+    remote_url: https://download.docker.com/linux/debian/
+
+NEXUS_HELM_PROXY_REPOSITORIES:
+  - name: rancher-stable
+    remote_url: https://releases.rancher.com/server-charts/stable
+  - name: jetstack
+    remote_url: https://charts.jetstack.io
+  - name: traefik
+    remote_url: https://traefik.github.io/charts
+  - name: prometheus-community
+    remote_url: https://prometheus-community.github.io/helm-charts
+  - name: elastic-charts
+    remote_url: https://helm.elastic.co
+  - name: fluent
+    remote_url: https://fluent.github.io/helm-charts
+  - name: rook-release
+    remote_url: https://charts.rook.io/release
+  - name: ceph-csi-operator
+    remote_url: https://ceph.github.io/ceph-csi-operator
+  - name: vmware-tanzu
+    remote_url: https://vmware-tanzu.github.io/helm-charts
+  - name: kubernetes-autoscaler
+    remote_url: https://kubernetes.github.io/autoscaler
+
+NEXUS_HELM_GROUP_REPOSITORIES:
+  - name: charts
+    subdomain: charts.repo-server
+    members:
+      - rancher-stable
+      - jetstack
+      - traefik
+      - prometheus-community
+      - elastic-charts
+      - fluent
+      - rook-release
+      - ceph-csi-operator
+      - vmware-tanzu
+      - kubernetes-autoscaler
+
+NEXUS_RAW_PROXY_REPOSITORIES:
+  - name: rke2-releases
+    remote_url: https://github.com/rancher/rke2/releases/download/
+  - name: rke2-installer
+    remote_url: https://raw.githubusercontent.com/rancher/rke2/master/
+
+NEXUS_RAW_GROUP_REPOSITORIES:
+  - name: rke2
+    subdomain: rke2.repo-server
+    members:
+      - rke2-releases
+      - rke2-installer

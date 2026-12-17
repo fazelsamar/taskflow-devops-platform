@@ -1,0 +1,95 @@
+{{- if .Values.indexLifecycle.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "elasticsearch.name" . }}-index-lifecycle
+  labels:
+    {{- include "elasticsearch.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-weight: "10"
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "elasticsearch.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      containers:
+        - name: configure-ilm
+          image: {{ .Values.indexLifecycle.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "elasticsearch.name" . }}-es-elastic-user
+                  key: elastic
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              endpoint="https://{{ include "elasticsearch.name" . }}-es-http.{{ .Release.Namespace }}.svc:9200"
+              attempts=0
+              until curl --silent --show-error --fail \
+                --cacert /usr/share/elastic-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                "${endpoint}/_cluster/health?wait_for_status=yellow" >/dev/null; do
+                attempts=$((attempts + 1))
+                if [ "${attempts}" -ge 60 ]; then
+                  echo "Elasticsearch did not become ready in time" >&2
+                  exit 1
+                fi
+                sleep 10
+              done
+
+              curl --silent --show-error --fail \
+                --cacert /usr/share/elastic-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                --request PUT \
+                --header 'Content-Type: application/json' \
+                --data '{"policy":{"phases":{"delete":{"min_age":"{{ .Values.indexLifecycle.deleteAfter }}","actions":{"delete":{}}}}}}' \
+                "${endpoint}/_ilm/policy/kubernetes-logs"
+
+              curl --silent --show-error --fail \
+                --cacert /usr/share/elastic-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                --request PUT \
+                --header 'Content-Type: application/json' \
+                --data '{"index_patterns":["kubernetes-*"],"priority":200,"template":{"settings":{"index.lifecycle.name":"kubernetes-logs","number_of_replicas":0}}}' \
+                "${endpoint}/_index_template/kubernetes-logs"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: elastic-ca
+              mountPath: /usr/share/elastic-ca
+              readOnly: true
+      volumes:
+        - name: elastic-ca
+          secret:
+            secretName: {{ include "elasticsearch.name" . }}-es-http-certs-public
+{{- end }}

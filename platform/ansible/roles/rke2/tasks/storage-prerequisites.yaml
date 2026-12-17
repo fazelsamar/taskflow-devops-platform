@@ -1,0 +1,54 @@
+---
+- name: Check whether RKE2 was already installed on the storage worker
+  ansible.builtin.stat:
+    path: "{{ rke2_install_marker }}"
+  register: rke2_storage_install_marker
+
+- name: Validate the new Ceph data device
+  when: not rke2_storage_install_marker.stat.exists
+  block:
+    - name: Inspect the configured Ceph data device without modifying it
+      ansible.builtin.command:
+        argv:
+          - lsblk
+          - --json
+          - --output
+          - NAME,TYPE,FSTYPE,MOUNTPOINTS
+          - "{{ rke2_storage_device }}"
+      register: rke2_storage_lsblk
+      changed_when: false
+
+    - name: Parse the Ceph data device inventory
+      ansible.builtin.set_fact:
+        rke2_storage_blockdevices: >-
+          {{ (rke2_storage_lsblk.stdout | from_json).blockdevices }}
+      changed_when: false
+
+    - name: Refuse a missing, partitioned, formatted, or mounted Ceph device
+      ansible.builtin.assert:
+        that:
+          - rke2_storage_blockdevices | length == 1
+          - rke2_storage_blockdevices[0].type == 'disk'
+          - rke2_storage_blockdevices[0].fstype is none
+          - rke2_storage_blockdevices[0].mountpoints | select | list | length == 0
+          - rke2_storage_blockdevices[0].children is not defined
+        fail_msg: >-
+          {{ rke2_storage_device }} must be one whole raw disk with no
+          filesystem, mountpoint, or partitions. This role never wipes it.
+
+    - name: Check the raw device for filesystem signatures
+      ansible.builtin.command:
+        argv:
+          - wipefs
+          - --no-act
+          - "{{ rke2_storage_device }}"
+      register: rke2_storage_wipefs
+      changed_when: false
+
+    - name: Refuse a raw device that still contains signatures
+      ansible.builtin.assert:
+        that:
+          - rke2_storage_wipefs.stdout | trim | length == 0
+        fail_msg: >-
+          {{ rke2_storage_device }} contains an existing signature. Verify the
+          exact disk manually before clearing it; Ansible will not erase data.

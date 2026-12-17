@@ -1,0 +1,11 @@
+apiVersion: v2
+name: fluent-bit
+description: Kubernetes log collector forwarding securely to Elasticsearch
+type: application
+version: 0.1.0
+appVersion: "5.1.1"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: fluent-bit
+    version: "0.58.1"
+    repository: "https://charts.repo-server.example.com"

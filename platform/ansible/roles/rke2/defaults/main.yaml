@@ -1,0 +1,137 @@
+---
+rke2_version: "v1.35.7+rke2r1"
+rke2_architecture: amd64
+rke2_cni: cilium
+rke2_artifact_directory: /opt/rke2-artifacts
+rke2_image_directory: /var/lib/rancher/rke2/agent/images
+rke2_config_directory: /etc/rancher/rke2
+rke2_manifests_directory: /var/lib/rancher/rke2/server/manifests
+rke2_install_marker: /etc/rancher/rke2/.installed-version
+rke2_validate_nexus_certs: true
+rke2_download_timeout: 1800
+rke2_node_ip: "{{ ansible_host }}"
+rke2_minimum_vcpus: 2
+rke2_minimum_memory_mb: 3800
+rke2_enforce_minimum_hardware: false
+rke2_server_minimum_vcpus: 4
+rke2_server_minimum_memory_mb: 12000
+
+rke2_cluster_cidr: 10.42.0.0/16
+rke2_service_cidr: 10.43.0.0/16
+rke2_cluster_dns: 10.43.0.10
+rke2_cluster_domain: cluster.local
+rke2_disabled_components: []
+rke2_api_tls_sans: []
+rke2_server_node_taints: []
+rke2_node_label_prefix: lab.example.com
+rke2_additional_node_roles: []
+rke2_additional_node_labels: []
+rke2_node_taints: []
+rke2_storage_device: /dev/vdb
+rke2_validate_storage_device: true
+rke2_bootstrap_server_host: "{{ groups['rke2_control_plane'][0] }}"
+rke2_disable_registry_fallback: true
+rke2_disable_kube_proxy: false
+
+# Embedded-etcd disaster-recovery defaults. Off-node/S3 copies are a separate
+# concern and should be enabled once the backup destination is available.
+rke2_etcd_snapshot_schedule_cron: "0 */6 * * *"
+rke2_etcd_snapshot_retention: 14
+rke2_etcd_snapshot_compress: true
+
+# RKE2 installs its bundled Cilium chart. These values customize that chart
+# before the first control-plane start.
+rke2_cilium_kube_proxy_replacement: false
+rke2_cilium_l2_announcements: false
+rke2_cilium_operator_replicas: 1
+rke2_cilium_k8s_client_qps: 10
+rke2_cilium_k8s_client_burst: 20
+rke2_cilium_hubble_enabled: false
+rke2_cilium_hubble_relay_enabled: false
+rke2_cilium_hubble_ui_enabled: false
+
+# LB-IPAM only allocates an address. L2 announcements make that address
+# reachable from the Vagrant host-only LAN.
+rke2_cilium_lb_ipam_enabled: false
+rke2_cilium_lb_pool_name: cluster-loadbalancer-pool
+rke2_cilium_lb_pool_start: ""
+rke2_cilium_lb_pool_stop: ""
+rke2_cilium_l2_policy_name: lab-loadbalancer-l2
+rke2_cilium_l2_interfaces: []
+
+rke2_nexus_host_ip: ""
+rke2_nexus_username: repo
+rke2_nexus_rke2_url: https://rke2.repo-server.example.com
+rke2_nexus_debian_url: https://debian.repo-server.example.com
+rke2_nexus_debian_security_url: >-
+  https://debian-security.repo-server.example.com
+rke2_supported_debian_suites:
+  - trixie
+
+# Optional platform add-ons are reconciled from identical manifests on every
+# control-plane node. RKE2 runs them through its bundled Helm Controller.
+rke2_addons_enabled: false
+rke2_base_domain: example.com
+rke2_kubernetes_api_hostname: "k8s-api.{{ rke2_base_domain }}"
+rke2_envoy_application_domain: "apps.{{ rke2_base_domain }}"
+rke2_helm_repository_url: https://charts.repo-server.example.com
+rke2_nexus_oci_host: hub.repo-server.example.com
+rke2_envoy_gateway_chart: oci://hub.repo-server.example.com/envoyproxy/gateway-helm
+rke2_addon_install_timeout: 900
+
+rke2_cert_manager_enabled: true
+rke2_cert_manager_version: v1.21.2
+rke2_cert_manager_namespace: cert-manager
+
+rke2_traefik_enabled: true
+rke2_traefik_version: 41.6.0
+rke2_traefik_namespace: traefik-system
+rke2_traefik_replicas: 2
+rke2_traefik_http_node_port: 30080
+rke2_traefik_https_node_port: 30443
+
+rke2_envoy_gateway_enabled: true
+rke2_envoy_gateway_version: v1.8.4
+rke2_envoy_gateway_namespace: envoy-gateway-system
+rke2_envoy_gateway_replicas: 2
+rke2_envoy_gateway_class_name: envoy
+rke2_envoy_proxy_config_name: envoy-nodeport
+rke2_envoy_proxy_replicas: 2
+
+rke2_rancher_enabled: true
+rke2_rancher_version: 2.15.2
+rke2_rancher_namespace: cattle-system
+rke2_rancher_hostname: "rancher.{{ rke2_base_domain }}"
+rke2_rancher_replicas: 2
+rke2_rancher_startup_probe_timeout_seconds: 5
+rke2_rancher_startup_probe_period_seconds: 10
+rke2_rancher_startup_probe_failure_threshold: 60
+rke2_rancher_tls_source: letsEncrypt
+rke2_acme_email: admin@example.com
+rke2_rancher_bootstrap_password: ""
+
+rke2_registry_mirrors: []
+rke2_additional_registry_auth_hosts: []
+rke2_airgap_image_archives:
+  - rke2-images-core.linux-amd64.tar.zst
+  - rke2-images-cilium.linux-amd64.tar.zst
+
+rke2_required_packages:
+  - apparmor
+  - apparmor-utils
+  - ca-certificates
+  - conntrack
+  - curl
+  - iptables
+  - socat
+  - tar
+  - zstd
+
+rke2_required_kernel_modules:
+  - overlay
+  - br_netfilter
+  - ip_tables
+  - iptable_nat
+  - iptable_mangle
+  - nf_conntrack
+  - xt_socket

@@ -1,0 +1,89 @@
+# This is a kube-prometheus-stack values overlay. Apply it together with the
+# parent chart in ../prometheus; Grafana remains integrated with its Operator-
+# managed Prometheus and Alertmanager data sources.
+customDashboard:
+  enabled: true
+  folder: Project
+
+kube-prometheus-stack:
+  grafana:
+    enabled: true
+    defaultDashboardsEnabled: true
+    defaultDashboardsTimezone: Asia/Tehran
+    adminUser: admin
+    nodeSelector:
+      lab.example.com/workload: observability
+    tolerations:
+      - key: lab.example.com/workload
+        operator: Equal
+        value: observability
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    persistence:
+      enabled: true
+      type: sts
+      storageClassName: ceph-block
+      accessModes:
+        - ReadWriteOnce
+      size: 5Gi
+      finalizers:
+        - kubernetes.io/pvc-protection
+    ingress:
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-production
+      hosts:
+        - grafana.kuber.example.com
+      path: /
+      pathType: Prefix
+      tls:
+        - secretName: grafana-public-tls
+          hosts:
+            - grafana.kuber.example.com
+    sidecar:
+      dashboards:
+        enabled: true
+        label: grafana_dashboard
+        labelValue: "1"
+        searchNamespace: ALL
+        folderAnnotation: grafana_folder
+        provider:
+          foldersFromFilesStructure: true
+      datasources:
+        enabled: true
+        defaultDatasourceEnabled: true
+        isDefaultDatasource: true
+        uid: prometheus
+        alertmanager:
+          enabled: true
+          uid: alertmanager
+          handleGrafanaManagedAlerts: false
+          implementation: prometheus
+    grafana.ini:
+      server:
+        root_url: https://grafana.kuber.example.com
+      analytics:
+        reporting_enabled: false
+        check_for_updates: false
+        check_for_plugin_updates: false
+      plugins:
+        # Images and charts are supplied through Nexus. Keep Grafana from
+        # trying to update bundled plugins from grafana.com at runtime.
+        preinstall_auto_update: false
+        plugin_admin_enabled: false
+        public_key_retrieval_disabled: true
+      security:
+        disable_gravatar: true
+        cookie_secure: true
+        cookie_samesite: strict
+      users:
+        allow_sign_up: false
+      auth.anonymous:
+        enabled: false

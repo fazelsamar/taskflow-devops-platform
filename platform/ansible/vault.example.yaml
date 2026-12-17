@@ -1,0 +1,20 @@
+---
+# Field names only. Create the encrypted inventory/group_vars/all/vault.yaml
+# with ansible-vault create. Never put real values in this tracked file.
+RKE2_TOKEN: null
+RANCHER_BOOTSTRAP_PASSWORD: null
+NEXUS_ADMIN_PASSWORD: null
+NEXUS_REPO_PASSWORD: null
+NEXUS_S3_ACCESS_KEY: null
+NEXUS_S3_SECRET_KEY: null
+ARVANCLOUD_API_KEY: null
+WEB_AUTH_PASS: null
+MINIO_ROOT_USER: null
+MINIO_ROOT_PASSWORD: null
+MINIO_VELERO_ACCESS_KEY: null
+MINIO_VELERO_SECRET_KEY: null
+HAPROXY_STATS_PASSWORD: null
+GITLAB_RUNNER_AUTH_TOKEN: null
+SONARQUBE_ADMIN_PASSWORD: null
+SONARQUBE_DB_PASSWORD: null
+SONARQUBE_AUTH_JWT_SECRET: null

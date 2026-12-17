@@ -1,0 +1,40 @@
+---
+# Public DNS zone managed in ArvanCloud.
+rke2_base_domain: "{{ platform_base_domain }}"
+rke2_kubernetes_api_hostname: "k8s-api.{{ rke2_base_domain }}"
+rke2_rancher_hostname: "rancher.{{ rke2_base_domain }}"
+rke2_envoy_application_domain: "apps.{{ rke2_base_domain }}"
+
+# These components are installed by RKE2's Helm Controller from Nexus.
+rke2_addons_enabled: true
+rke2_cert_manager_enabled: true
+rke2_traefik_enabled: true
+rke2_envoy_gateway_enabled: true
+rke2_rancher_enabled: true
+
+rke2_helm_repository_url: >-
+  https://charts.repo-server.example.com
+rke2_nexus_oci_host: hub.repo-server.example.com
+rke2_envoy_gateway_chart: >-
+  oci://hub.repo-server.example.com/envoyproxy/gateway-helm
+
+rke2_cert_manager_version: v1.21.2
+rke2_traefik_version: 41.6.0
+rke2_envoy_gateway_version: v1.8.4
+rke2_rancher_version: 2.15.2
+
+# Arvan Load Balancer forwards public 80/443 to these worker NodePorts.
+rke2_traefik_http_node_port: 30080
+rke2_traefik_https_node_port: 30443
+
+rke2_traefik_replicas: 2
+rke2_envoy_gateway_replicas: 2
+rke2_envoy_proxy_replicas: 2
+# Multiple Rancher replicas on one worker do not provide availability and make
+# cold startup unnecessarily expensive. Scale to two when worker2 is added.
+rke2_rancher_replicas: "{{ [groups['rke2_workers'] | length, 2] | min }}"
+rke2_rancher_startup_probe_timeout_seconds: 5
+rke2_rancher_startup_probe_period_seconds: 10
+rke2_rancher_startup_probe_failure_threshold: 60
+rke2_rancher_tls_source: letsEncrypt
+rke2_acme_email: ops@example.com

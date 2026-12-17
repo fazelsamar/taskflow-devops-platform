@@ -1,0 +1,38 @@
+eck-operator:
+  installCRDs: true
+  replicaCount: 1
+
+  telemetry:
+    disabled: true
+
+  nodeSelector:
+    lab.example.com/workload: observability
+  tolerations:
+    - key: lab.example.com/workload
+      operator: Equal
+      value: observability
+      effect: NoSchedule
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 150Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  config:
+    logVerbosity: "0"
+    metrics:
+      port: "9090"
+    containerRegistry: docker.elastic.co
+
+  podMonitor:
+    enabled: true
+    interval: 30s
+    scrapeTimeout: 10s
+    labels:
+      app.kubernetes.io/part-of: observability
+
+  serviceMonitor:
+    enabled: false

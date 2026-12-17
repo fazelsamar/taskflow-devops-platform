@@ -1,0 +1,348 @@
+---
+# Rook operator. Public image names are intentionally retained: RKE2's
+# registries.yaml transparently mirrors docker.io, quay.io and registry.k8s.io
+# through Nexus and direct fallback is disabled.
+rookOperator:
+  enabled: true
+  crds:
+    enabled: true
+  csi:
+    installCsiOperator: true
+    serviceMonitor:
+      enabled: false
+  monitoring:
+    enabled: false
+  enableDiscoveryDaemon: false
+  nodeSelector:
+    lab.example.com/ceph-storage: enabled
+  tolerations:
+    - key: lab.example.com/workload
+      operator: Equal
+      value: storage
+      effect: NoSchedule
+  resources:
+    requests:
+      cpu: 200m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# Rook v1.20 uses the external Ceph CSI drivers chart. Keep this version
+# aligned with the ceph-csi-operator dependency bundled by Rook v1.20.7.
+cephCsiDrivers:
+  enabled: true
+  operatorConfig:
+    namespace: rook-ceph
+    driverSpecDefaults:
+      imageSet:
+        name: rook-csi-operator-image-set-configmap
+      nodePlugin:
+        priorityClassName: system-node-critical
+        tolerations:
+          - key: lab.example.com/workload
+            operator: Equal
+            value: observability
+            effect: NoSchedule
+          - key: lab.example.com/workload
+            operator: Equal
+            value: storage
+            effect: NoSchedule
+      controllerPlugin:
+        priorityClassName: system-cluster-critical
+        replicas: 2
+        tolerations:
+          - key: lab.example.com/workload
+            operator: Equal
+            value: storage
+            effect: NoSchedule
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: lab.example.com/ceph-storage
+                      operator: In
+                      values:
+                        - enabled
+  drivers:
+    rbd:
+      enabled: true
+      name: rook-ceph.rbd.csi.ceph.com
+      nodePlugin:
+        tolerations:
+          - key: lab.example.com/workload
+            operator: Equal
+            value: observability
+            effect: NoSchedule
+          - key: lab.example.com/workload
+            operator: Equal
+            value: storage
+            effect: NoSchedule
+      controllerPlugin:
+        replicas: 2
+        tolerations:
+          - key: lab.example.com/workload
+            operator: Equal
+            value: storage
+            effect: NoSchedule
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: lab.example.com/ceph-storage
+                      operator: In
+                      values:
+                        - enabled
+    cephfs:
+      enabled: false
+      name: rook-ceph.cephfs.csi.ceph.com
+    nfs:
+      enabled: false
+    nvmeof:
+      enabled: false
+
+rookCluster:
+  enabled: true
+  operatorNamespace: rook-ceph
+  clusterName: rook-ceph
+
+  cephImage:
+    repository: quay.io/ceph/ceph
+    tag: v20.2.4
+    allowUnsupported: false
+
+  toolbox:
+    enabled: true
+    tolerations:
+      - key: lab.example.com/workload
+        operator: Equal
+        value: storage
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
+  monitoring:
+    enabled: false
+    metricsDisabled: false
+    createPrometheusRules: false
+
+  cephClusterSpec:
+    dataDirHostPath: /var/lib/rook
+    skipUpgradeChecks: false
+    continueUpgradeAfterChecksEvenIfNotHealthy: false
+    waitTimeoutForHealthyOSDInMinutes: 15
+    upgradeOSDRequiresHealthyPGs: true
+
+    security:
+      cephx:
+        # Ceph v20.2.4 and Rook v1.20.7 select AES256K for core daemons.
+        # Do not pin daemon.keyType after rotation: Rook otherwise keeps the
+        # MON emergency-cipher startup flag in the desired deployment.
+        daemon:
+          keyRotationPolicy: KeyGeneration
+          keyGeneration: 2
+        csi:
+          # Debian 13 currently runs kernel 6.12. Rook requires kernel 7.0+
+          # for kernel-mounted RBD volumes authenticated with AES256K keys.
+          keyType: aes
+          keyRotationPolicy: KeyGeneration
+          # This must be greater than the live generation that used AES256K.
+          keyGeneration: 3
+          # No PVC is mounted yet, so no prior CSI key must remain active.
+          keepPriorKeyCountMax: 0
+
+    mon:
+      count: 3
+      allowMultiplePerNode: false
+    mgr:
+      count: 2
+      allowMultiplePerNode: false
+      modules:
+        - name: rook
+          enabled: false
+
+    dashboard:
+      enabled: true
+      ssl: true
+
+    network:
+      connections:
+        encryption:
+          enabled: false
+        compression:
+          enabled: false
+        requireMsgr2: true
+
+    cleanupPolicy:
+      confirmation: ""
+      sanitizeDisks:
+        method: quick
+        dataSource: zero
+        iteration: 1
+      allowUninstallWithVolumes: false
+
+    placement:
+      all:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: lab.example.com/ceph-storage
+                    operator: In
+                    values:
+                      - enabled
+        tolerations:
+          - key: lab.example.com/workload
+            operator: Equal
+            value: storage
+            effect: NoSchedule
+
+    resources:
+      mon:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          memory: 2Gi
+      mgr:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          memory: 1Gi
+      osd:
+        requests:
+          cpu: 500m
+          memory: 2Gi
+        limits:
+          memory: 3Gi
+      prepareosd:
+        requests:
+          cpu: 250m
+          memory: 50Mi
+      mgr-sidecar:
+        requests:
+          cpu: 50m
+          memory: 40Mi
+        limits:
+          memory: 100Mi
+      crashcollector:
+        requests:
+          cpu: 50m
+          memory: 60Mi
+        limits:
+          memory: 60Mi
+      logcollector:
+        requests:
+          cpu: 50m
+          memory: 100Mi
+        limits:
+          memory: 512Mi
+      exporter:
+        requests:
+          cpu: 50m
+          memory: 50Mi
+        limits:
+          memory: 128Mi
+
+    priorityClassNames:
+      mon: system-node-critical
+      osd: system-node-critical
+      mgr: system-cluster-critical
+
+    storage:
+      useAllNodes: false
+      useAllDevices: false
+      nodes:
+        - name: storage1
+          devices:
+            - name: /dev/vdb
+        - name: storage2
+          devices:
+            - name: /dev/vdb
+        - name: storage3
+          devices:
+            - name: /dev/vdb
+
+    disruptionManagement:
+      managePodBudgets: true
+      osdMaintenanceTimeout: 30
+
+    healthCheck:
+      daemonHealth:
+        mon:
+          disabled: false
+          interval: 45s
+        osd:
+          disabled: false
+          interval: 60s
+        status:
+          disabled: false
+          interval: 60s
+
+  cephBlockPools:
+    - name: observability-pool
+      spec:
+        failureDomain: host
+        replicated:
+          size: 3
+          requireSafeReplicaSize: true
+        enableRBDStats: true
+      storageClass:
+        enabled: true
+        name: ceph-block
+        isDefault: true
+        reclaimPolicy: Retain
+        allowVolumeExpansion: true
+        volumeBindingMode: Immediate
+        mountOptions:
+          - discard
+        parameters:
+          imageFormat: "2"
+          imageFeatures: layering
+          csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/provisioner-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-expand-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-publish-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-stage-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-modify-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-modify-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-publish-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/fstype: ext4
+
+  cephBlockPoolsVolumeSnapshotClass:
+    enabled: true
+    name: ceph-block
+    isDefault: true
+    deletionPolicy: Retain
+    annotations: {}
+    labels: {}
+    parameters: {}
+
+  # Only RBD is needed by Prometheus, Grafana and Elasticsearch. CephFS and
+  # the in-cluster object gateway are deliberately disabled to save resources.
+  cephFileSystems: []
+  cephObjectStores: []
+
+smokeTest:
+  enabled: false
+  storageClassName: ceph-block
+  size: 1Gi
+  # The first real mount test targets the observability worker because that is
+  # where Prometheus/Grafana/Elasticsearch PVC consumers will run.
+  nodeSelector:
+    lab.example.com/workload: observability
+  tolerations:
+    - key: lab.example.com/workload
+      operator: Equal
+      value: observability
+      effect: NoSchedule

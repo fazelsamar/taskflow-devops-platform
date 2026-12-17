@@ -1,0 +1,3 @@
+---
+# Public DNS suffix shared by the Kubernetes cluster and its edge load balancer.
+platform_base_domain: kuber.example.com

@@ -1,0 +1,6 @@
+storage:
+  persistent: true
+  storageClassName: ceph-block
+  size: 30Gi
+  accessModes:
+    - ReadWriteOnce

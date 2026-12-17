@@ -1,0 +1,18 @@
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: envoy-gateway
+  namespace: kube-system
+spec:
+  chart: {{ rke2_envoy_gateway_chart | to_json }}
+  version: {{ rke2_envoy_gateway_version | to_json }}
+  targetNamespace: {{ rke2_envoy_gateway_namespace | to_json }}
+  createNamespace: true
+  dockerRegistrySecret:
+    name: nexus-oci-auth
+  failurePolicy: abort
+  timeout: {{ rke2_addon_install_timeout | int }}s
+  valuesContent: |-
+    deployment:
+      replicas: {{ rke2_envoy_gateway_replicas | int }}

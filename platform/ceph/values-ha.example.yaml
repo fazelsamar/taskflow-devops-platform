@@ -1,0 +1,69 @@
+---
+# Reference overlay for the default three-node HA profile in values.yaml.
+# It is retained as a compact topology example; normal installations no longer
+# need to pass this file separately.
+cephCsiDrivers:
+  operatorConfig:
+    driverSpecDefaults:
+      controllerPlugin:
+        replicas: 2
+  drivers:
+    rbd:
+      controllerPlugin:
+        replicas: 2
+
+rookCluster:
+  cephClusterSpec:
+    mon:
+      count: 3
+      allowMultiplePerNode: false
+    mgr:
+      count: 2
+      allowMultiplePerNode: false
+    storage:
+      useAllNodes: false
+      useAllDevices: false
+      nodes:
+        - name: storage1
+          devices:
+            - name: /dev/vdb
+        - name: storage2
+          devices:
+            - name: /dev/vdb
+        - name: storage3
+          devices:
+            - name: /dev/vdb
+
+  cephBlockPools:
+    - name: observability-pool
+      spec:
+        failureDomain: host
+        replicated:
+          size: 3
+          requireSafeReplicaSize: true
+        enableRBDStats: true
+      storageClass:
+        enabled: true
+        name: ceph-block
+        isDefault: true
+        reclaimPolicy: Retain
+        allowVolumeExpansion: true
+        volumeBindingMode: Immediate
+        mountOptions:
+          - discard
+        parameters:
+          imageFormat: "2"
+          imageFeatures: layering
+          csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/provisioner-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-expand-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-publish-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-stage-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/controller-modify-secret-name: rook-csi-rbd-provisioner
+          csi.storage.k8s.io/controller-modify-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/node-publish-secret-name: rook-csi-rbd-node
+          csi.storage.k8s.io/node-publish-secret-namespace: "{{ .Release.Namespace }}"
+          csi.storage.k8s.io/fstype: ext4

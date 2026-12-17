@@ -1,0 +1,111 @@
+---
+- name: Wait until Nexus accepts writable API requests
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/status/writable"
+    method: GET
+    status_code:
+      - 200
+      - 503
+  register: nexus_writable_status
+  changed_when: false
+  until: nexus_writable_status.status == 200
+  retries: 120
+  delay: 5
+
+- name: Check whether the configured administrator password works
+  ansible.builtin.uri:
+    # The repositories endpoint is deliberately unavailable until the CE EULA
+    # is accepted.  The EULA endpoint is the only reliable authentication
+    # probe on a newly created Nexus instance.
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/system/eula"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    status_code:
+      - 200
+      - 401
+  register: nexus_configured_admin_auth
+  changed_when: false
+  no_log: true
+
+- name: Configure the initial Nexus administrator password
+  when: nexus_configured_admin_auth.status != 200
+  block:
+    - name: Read the initial Nexus administrator password
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - nexus
+          - cat
+          - /nexus-data/admin.password
+      register: nexus_initial_admin_password
+      changed_when: false
+      no_log: true
+
+    - name: Validate the initial Nexus administrator password
+      ansible.builtin.assert:
+        that:
+          - nexus_initial_admin_password.stdout | trim | length > 0
+        fail_msg: >-
+          The configured Nexus administrator password is invalid and the
+          initial password file is unavailable.
+        quiet: true
+      no_log: true
+
+    - name: Change the initial Nexus administrator password
+      ansible.builtin.uri:
+        url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/users/{{ NEXUS_ADMIN_USERNAME | urlencode }}/change-password"
+        method: PUT
+        url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+        url_password: "{{ nexus_initial_admin_password.stdout | trim }}"
+        force_basic_auth: true
+        headers:
+          Content-Type: text/plain
+        body: "{{ NEXUS_ADMIN_PASSWORD }}"
+        status_code: 204
+      changed_when: true
+      no_log: true
+
+- name: Read the Nexus Community Edition EULA agreement
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/system/eula"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_eula_agreement
+  changed_when: false
+  no_log: true
+
+- name: Accept the Nexus Community Edition EULA on a fresh installation
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/system/eula"
+    method: POST
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      accepted: true
+      disclaimer: "{{ nexus_eula_agreement.json.disclaimer }}"
+    status_code:
+      - 200
+      - 204
+  when: not (nexus_eula_agreement.json.accepted | bool)
+  changed_when: true
+  no_log: true
+
+- name: Verify Nexus administrator access
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    status_code: 200
+  changed_when: false
+  no_log: true

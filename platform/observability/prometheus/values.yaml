@@ -1,0 +1,200 @@
+# Prometheus and Kubernetes metrics configuration.
+# Grafana and Alertmanager are enabled through their own values files in the
+# sibling ../grafana and ../alertmanager directories.
+clusterName: arvan-rke2-lab
+
+# Public UIs are routed through the existing Traefik NodePorts. The wildcard
+# DNS record for *.kuber.example.com resolves to the Arvan load balancer.
+publicAccess:
+  enabled: true
+  ingressClassName: traefik
+  clusterIssuer:
+    create: true
+    name: letsencrypt-production
+    email: ops@example.com
+    server: https://acme-v02.api.letsencrypt.org/directory
+  basicAuth:
+    username: admin
+    secretName: monitoring-ui-basic-auth
+    middlewareName: monitoring-ui-basic-auth
+
+customRules:
+  enabled: true
+
+customDashboard:
+  enabled: false
+  folder: Project
+
+kube-prometheus-stack:
+  fullnameOverride: cluster-monitoring
+
+  commonLabels:
+    app.kubernetes.io/part-of: observability
+    lab.example.com/cluster: arvan-rke2-lab
+
+  # RKE2 uses Cilium's kube-proxy replacement. This topology has no dedicated
+  # etcd node/monitoring target, and control-plane component metrics are not
+  # exposed to the observability worker, so these monitors stay disabled.
+  kubeProxy:
+    enabled: false
+  kubeControllerManager:
+    enabled: false
+  kubeScheduler:
+    enabled: false
+  kubeEtcd:
+    enabled: false
+
+  defaultRules:
+    create: true
+    rules:
+      etcd: false
+      kubeProxy: false
+      kubeControllerManager: false
+      kubeSchedulerAlerting: false
+      kubeSchedulerRecording: false
+    labels:
+      lab.example.com/managed-by: observability-chart
+
+  alertmanager:
+    enabled: false
+
+  grafana:
+    enabled: false
+
+  kube-state-metrics:
+    nodeSelector:
+      lab.example.com/workload: observability
+    tolerations:
+      - key: lab.example.com/workload
+        operator: Equal
+        value: observability
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+
+  # Node exporter must run on every Linux node, including the tainted master,
+  # storage and observability nodes. Do not add the observability selector.
+  prometheus-node-exporter:
+    tolerations:
+      - operator: Exists
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+  prometheusOperator:
+    nodeSelector:
+      lab.example.com/workload: observability
+    tolerations:
+      - key: lab.example.com/workload
+        operator: Equal
+        value: observability
+        effect: NoSchedule
+    resources:
+      requests:
+        cpu: 100m
+        memory: 200Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    admissionWebhooks:
+      # Helm 4 applies resources server-side and can submit PrometheusRule
+      # objects before the operator endpoint is Ready on a first install.
+      # Ignore that bootstrap race only during install; upgrades fail closed.
+      failurePolicy: IgnoreOnInstallOnly
+      # cert-manager is already installed in the RKE2 cluster. Using it avoids
+      # short-lived Helm hook jobs that would also need the dedicated taint.
+      certManager:
+        enabled: true
+      patch:
+        enabled: false
+    prometheusConfigReloader:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
+
+  prometheus:
+    enabled: true
+    ingress:
+      enabled: true
+      ingressClassName: traefik
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt-production
+        traefik.ingress.kubernetes.io/router.middlewares: monitoring-monitoring-ui-basic-auth@kubernetescrd
+      hosts:
+        - prometheus.kuber.example.com
+      paths:
+        - /
+      pathType: Prefix
+      tls:
+        - secretName: prometheus-public-tls
+          hosts:
+            - prometheus.kuber.example.com
+    prometheusSpec:
+      replicas: 1
+      shards: 1
+      scrapeInterval: 30s
+      evaluationInterval: 30s
+      retention: 7d
+      retentionSize: 16GB
+      walCompression: true
+      enableAdminAPI: false
+      externalLabels:
+        cluster: arvan-rke2-lab
+      externalUrl: https://prometheus.kuber.example.com
+      nodeSelector:
+        lab.example.com/workload: observability
+      tolerations:
+        - key: lab.example.com/workload
+          operator: Equal
+          value: observability
+          effect: NoSchedule
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: "2"
+          memory: 3Gi
+      podAntiAffinity: ""
+      # Discover application ServiceMonitor/PodMonitor/Probe/ScrapeConfig and
+      # PrometheusRule resources in every namespace. RBAC remains read-only.
+      ruleSelectorNilUsesHelmValues: false
+      ruleSelector: {}
+      ruleNamespaceSelector: {}
+      serviceMonitorSelectorNilUsesHelmValues: false
+      serviceMonitorSelector: {}
+      serviceMonitorNamespaceSelector: {}
+      podMonitorSelectorNilUsesHelmValues: false
+      podMonitorSelector: {}
+      podMonitorNamespaceSelector: {}
+      probeSelectorNilUsesHelmValues: false
+      probeSelector: {}
+      probeNamespaceSelector: {}
+      scrapeConfigSelectorNilUsesHelmValues: false
+      scrapeConfigSelector: {}
+      scrapeConfigNamespaceSelector: {}
+      persistentVolumeClaimRetentionPolicy:
+        whenDeleted: Retain
+        whenScaled: Retain
+      storageSpec:
+        volumeClaimTemplate:
+          spec:
+            storageClassName: ceph-block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 20Gi

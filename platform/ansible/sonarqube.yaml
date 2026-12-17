@@ -1,0 +1,25 @@
+---
+- name: Configure private SonarQube name resolution
+  hosts: sonarqube_servers:gitlab_runners
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Resolve the public SonarQube name to its lab private address
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^\s*10\.80\.0\.11\s+sonarqube\.example\.com(?:\s|$)'
+        line: 10.80.0.11 sonarqube.example.com
+        owner: root
+        group: root
+        mode: "0644"
+      tags: sonarqube_dns
+
+- name: Install SonarQube Community Build
+  hosts: sonarqube_servers
+  become: true
+  gather_facts: true
+  roles:
+    - role: docker
+      tags: docker_setup
+    - role: sonarqube
+      tags: sonarqube

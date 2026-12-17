@@ -1,0 +1,9 @@
+---
+# The full rke2.yaml installation is pinned to three combined RKE2 servers.
+rke2_expected_server_nodes: 3
+rke2_expected_storage_nodes: 3
+
+# Practical project sizing. Enforcement is enabled for dedicated storage
+# workers in their own group vars and remains advisory for the other roles.
+rke2_server_minimum_vcpus: 4
+rke2_server_minimum_memory_mb: 12000

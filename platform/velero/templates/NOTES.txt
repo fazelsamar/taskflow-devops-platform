@@ -1,0 +1,10 @@
+Velero is configured to store Kubernetes resource metadata only in the
+velero-backups MinIO bucket. Volume snapshots and file-system backups are
+disabled, and no node-agent DaemonSet is deployed.
+
+Verify the installation:
+  kubectl -n velero get pods,backupstoragelocations.velero.io
+  kubectl -n velero get daemonset node-agent --ignore-not-found
+  velero backup-location get
+
+The credentials Secret must exist before installing this chart. See README.md.

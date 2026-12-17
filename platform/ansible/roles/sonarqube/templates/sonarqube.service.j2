@@ -1,0 +1,19 @@
+[Unit]
+Description=SonarQube Community Build
+Requires=docker.service {{ sonarqube_postgres_service_name }}.service
+After=docker.service {{ sonarqube_postgres_service_name }}.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=10s
+TimeoutStartSec=180s
+TimeoutStopSec=3700s
+ExecStartPre=/usr/local/sbin/wait-for-sonarqube-postgres
+ExecStartPre=-/usr/bin/docker rm --force {{ sonarqube_container_name }}
+ExecStart=/usr/bin/docker run --rm --name {{ sonarqube_container_name }} --network {{ sonarqube_network_name }} --memory {{ sonarqube_memory }} --env-file {{ sonarqube_base_dir }}/sonarqube.env --publish {{ sonarqube_bind_address }}:{{ sonarqube_port }}:9000 --label "traefik.enable=true" --label "traefik.docker.network={{ sonarqube_network_name }}" --label "traefik.http.routers.sonarqube.rule=Host(`{{ sonarqube_domain }}`)" --label "traefik.http.routers.sonarqube.entrypoints=https" --label "traefik.http.routers.sonarqube.tls=true" --label "traefik.http.routers.sonarqube.tls.certresolver=mycert" --label "traefik.http.routers.sonarqube.middlewares=security@file,hsts@file" --label "traefik.http.services.sonarqube.loadbalancer.server.port=9000" --ulimit nofile=131072:131072 --ulimit nproc=8192:8192 --read-only --tmpfs /tmp:rw,size=256m,mode=1777 --volume sonarqube_data:/opt/sonarqube/data --volume sonarqube_extensions:/opt/sonarqube/extensions --volume sonarqube_logs:/opt/sonarqube/logs --volume sonarqube_temp:/opt/sonarqube/temp --stop-timeout 3600 --log-driver json-file --log-opt max-size=20m --log-opt max-file=5 {{ sonarqube_image }}
+ExecStop=/usr/bin/docker stop --time 3600 {{ sonarqube_container_name }}
+
+[Install]
+WantedBy=multi-user.target

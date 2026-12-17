@@ -1,0 +1,31 @@
+# Values for a future installation of the official argo-cd Helm chart.
+# This file is prepared locally; it has not been applied to any cluster.
+global:
+  domain: argocd.apps.kuber.example.com
+
+controller:
+  replicas: 1
+
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+
+repoServer:
+  replicas: 1
+
+applicationSet:
+  replicas: 1
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+redis:
+  enabled: true
+
+configs:
+  params:
+    server.insecure: true

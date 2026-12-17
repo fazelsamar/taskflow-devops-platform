@@ -1,0 +1,43 @@
+---
+load_balancer_bind_address: 0.0.0.0
+load_balancer_http_port: 80
+load_balancer_https_port: 443
+load_balancer_kubernetes_api_port: 6443
+load_balancer_rke2_registration_port: 9345
+load_balancer_traefik_http_node_port: 30080
+load_balancer_traefik_https_node_port: 30443
+# Limit public traffic to dedicated, healthy ingress nodes when set. An empty
+# list falls back to every host in the rke2_workers inventory group.
+load_balancer_ingress_hosts: []
+load_balancer_rancher_hostname: rancher.example.com
+load_balancer_application_domain: apps.example.com
+load_balancer_envoy_enabled: false
+load_balancer_envoy_http_node_port: 0
+load_balancer_envoy_https_node_port: 0
+
+load_balancer_stats_enabled: false
+load_balancer_stats_bind_address: 127.0.0.1
+load_balancer_stats_port: 8404
+load_balancer_stats_username: admin
+load_balancer_stats_password: ""
+
+load_balancer_nexus_username: repo
+load_balancer_nexus_password: ""
+load_balancer_nexus_debian_url: https://debian.repo-server.example.com
+load_balancer_nexus_debian_security_url: >-
+  https://debian-security.repo-server.example.com
+
+load_balancer_minimum_vcpus: 1
+load_balancer_minimum_memory_mb: 480
+load_balancer_enforce_minimum_hardware: false
+
+load_balancer_timeouts:
+  connect: 5s
+  client: 60s
+  server: 60s
+  tunnel: 1h
+
+# Kubernetes watches and the RKE2 remotedialer are long-lived connections.
+# Do not inherit the short timeout used by the public HTTP backends.
+load_balancer_kubernetes_api_timeout: 1h
+load_balancer_rke2_registration_timeout: 1h

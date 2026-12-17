@@ -1,0 +1,311 @@
+---
+- name: Read active Nexus security realms
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/realms/active"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_active_realms
+  changed_when: false
+  no_log: true
+
+- name: Enable the Nexus Docker bearer token realm
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/realms/active"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ nexus_active_realms.json + ['DockerToken'] }}"
+    status_code: 204
+  when: "'DockerToken' not in nexus_active_realms.json"
+  changed_when: true
+  no_log: true
+
+- name: Read Nexus anonymous access settings
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/anonymous"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_anonymous_access
+  changed_when: false
+  no_log: true
+
+- name: Disable Nexus anonymous access
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/anonymous"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      enabled: false
+      userId: "{{ nexus_anonymous_access.json.userId | default('anonymous') }}"
+      realmName: >-
+        {{ nexus_anonymous_access.json.realmName |
+           default('NexusAuthorizingRealm') }}
+    status_code: 204
+  when: nexus_anonymous_access.json.enabled | bool
+  changed_when: true
+  no_log: true
+
+- name: Initialize Nexus repository client privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: []
+
+- name: Add Docker repository read privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: >-
+      {{
+        nexus_repo_client_privileges
+        + [
+          'nx-repository-view-docker-' ~ item.name ~ '-browse',
+          'nx-repository-view-docker-' ~ item.name ~ '-read'
+        ]
+      }}
+  loop: >-
+    {{ NEXUS_DOCKER_PROXY_REPOSITORIES
+       + NEXUS_DOCKER_HOSTED_REPOSITORIES }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add APT repository read privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: >-
+      {{
+        nexus_repo_client_privileges
+        + [
+          'nx-repository-view-apt-' ~ item.name ~ '-browse',
+          'nx-repository-view-apt-' ~ item.name ~ '-read'
+        ]
+      }}
+  loop: "{{ NEXUS_APT_PROXY_REPOSITORIES }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add Helm repository read privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: >-
+      {{
+        nexus_repo_client_privileges
+        + [
+          'nx-repository-view-helm-' ~ item.name ~ '-browse',
+          'nx-repository-view-helm-' ~ item.name ~ '-read'
+        ]
+      }}
+  loop: >-
+    {{ NEXUS_HELM_PROXY_REPOSITORIES
+       + NEXUS_HELM_GROUP_REPOSITORIES }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add Raw repository read privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: >-
+      {{
+        nexus_repo_client_privileges
+        + [
+          'nx-repository-view-raw-' ~ item.name ~ '-browse',
+          'nx-repository-view-raw-' ~ item.name ~ '-read'
+        ]
+      }}
+  loop: >-
+    {{ NEXUS_RAW_PROXY_REPOSITORIES
+       + NEXUS_RAW_GROUP_REPOSITORIES }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Add hosted registry write privileges
+  ansible.builtin.set_fact:
+    nexus_repo_client_privileges: >-
+      {{
+        nexus_repo_client_privileges
+        + [
+          'nx-repository-view-docker-' ~ item.name ~ '-add',
+          'nx-repository-view-docker-' ~ item.name ~ '-edit',
+          'nx-repository-view-docker-' ~ item.name ~ '-delete'
+        ]
+      }}
+  loop: "{{ NEXUS_DOCKER_HOSTED_REPOSITORIES }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read the Nexus repository client role
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/roles/repo-client"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code:
+      - 200
+      - 404
+  register: nexus_repo_client_role
+  changed_when: false
+  no_log: true
+
+- name: Create the Nexus repository client role
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/roles"
+    method: POST
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      id: repo-client
+      name: repo-client
+      description: Repository client with proxy pull and hosted registry push access
+      privileges: "{{ nexus_repo_client_privileges | unique | sort }}"
+      roles: []
+    status_code:
+      - 200
+      - 204
+  when: nexus_repo_client_role.status == 404
+  changed_when: true
+  no_log: true
+
+- name: Update the Nexus repository client role
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/roles/repo-client"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      id: repo-client
+      name: repo-client
+      description: Repository client with proxy pull and hosted registry push access
+      privileges: "{{ nexus_repo_client_privileges | unique | sort }}"
+      roles: []
+    status_code: 204
+  when:
+    - nexus_repo_client_role.status == 200
+    - >-
+      nexus_repo_client_role.json.name != 'repo-client'
+      or nexus_repo_client_role.json.description !=
+        'Repository client with proxy pull and hosted registry push access'
+      or (nexus_repo_client_role.json.privileges | sort) !=
+        (nexus_repo_client_privileges | unique | sort)
+      or (nexus_repo_client_role.json.roles | default([]) | sort) != []
+  changed_when: true
+  no_log: true
+
+- name: Read the configured Nexus repository user
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/users?userId={{ NEXUS_REPO_USERNAME | urlencode }}"
+    method: GET
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    return_content: true
+    status_code: 200
+  register: nexus_repo_users
+  changed_when: false
+  no_log: true
+
+- name: Select the configured Nexus repository user
+  ansible.builtin.set_fact:
+    nexus_repo_user: >-
+      {{
+        nexus_repo_users.json
+        | selectattr('userId', 'equalto', NEXUS_REPO_USERNAME)
+        | list
+        | first
+        | default({})
+      }}
+  no_log: true
+
+- name: Create the Nexus repository user
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/users"
+    method: POST
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      userId: "{{ NEXUS_REPO_USERNAME }}"
+      firstName: "{{ NEXUS_REPO_USERNAME }}"
+      lastName: repository-client
+      emailAddress: "{{ NEXUS_REPO_EMAIL }}"
+      password: "{{ NEXUS_REPO_PASSWORD }}"
+      status: active
+      roles:
+        - repo-client
+    status_code:
+      - 200
+      - 204
+  when: nexus_repo_user | length == 0
+  changed_when: true
+  no_log: true
+
+- name: Update the Nexus repository user
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/users/{{ NEXUS_REPO_USERNAME | urlencode }}"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      userId: "{{ NEXUS_REPO_USERNAME }}"
+      firstName: "{{ NEXUS_REPO_USERNAME }}"
+      lastName: repository-client
+      emailAddress: "{{ NEXUS_REPO_EMAIL }}"
+      source: "{{ nexus_repo_user.source | default('default') }}"
+      status: active
+      roles:
+        - repo-client
+    status_code: 204
+  when:
+    - nexus_repo_user | length > 0
+    - >-
+      nexus_repo_user.firstName != NEXUS_REPO_USERNAME
+      or nexus_repo_user.lastName != 'repository-client'
+      or nexus_repo_user.emailAddress != NEXUS_REPO_EMAIL
+      or nexus_repo_user.status != 'active'
+      or (nexus_repo_user.roles | sort) != ['repo-client']
+  changed_when: true
+  no_log: true
+
+- name: Check the Nexus repository user password
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/repositories"
+    method: GET
+    url_username: "{{ NEXUS_REPO_USERNAME }}"
+    url_password: "{{ NEXUS_REPO_PASSWORD }}"
+    force_basic_auth: true
+    status_code:
+      - 200
+      - 401
+      - 403
+  register: nexus_repo_user_auth
+  changed_when: false
+  no_log: true
+
+- name: Synchronize the Nexus repository user password
+  ansible.builtin.uri:
+    url: "{{ NEXUS_SERVICE_URL }}/service/rest/v1/security/users/{{ NEXUS_REPO_USERNAME | urlencode }}/change-password"
+    method: PUT
+    url_username: "{{ NEXUS_ADMIN_USERNAME }}"
+    url_password: "{{ NEXUS_ADMIN_PASSWORD }}"
+    force_basic_auth: true
+    headers:
+      Content-Type: text/plain
+    body: "{{ NEXUS_REPO_PASSWORD }}"
+    status_code: 204
+  when: nexus_repo_user_auth.status != 200
+  changed_when: true
+  no_log: true

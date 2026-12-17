@@ -1,0 +1,84 @@
+all:
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_user: root
+    ansible_port: 22
+  children:
+    repo_servers:
+      hosts:
+        repo-server:
+          ansible_host: 192.0.2.12
+          private_network_ip: 10.80.0.13
+    docker:
+      hosts:
+        repo-server:
+        gitlab-runner:
+        sonarqube-server:
+
+    gitlab_runners:
+      hosts:
+        gitlab-runner:
+          ansible_host: 10.80.0.14
+          ansible_port: 22
+
+    sonarqube_servers:
+      hosts:
+        sonarqube-server:
+          ansible_host: 10.80.0.11
+          ansible_port: 22
+
+    load_balancers:
+      hosts:
+        loadbalancer1:
+          ansible_host: 192.0.2.15
+          load_balancer_private_ip: 10.80.0.16
+
+    rke2_cluster:
+      children:
+        rke2_servers:
+          children:
+            rke2_control_plane:
+              hosts:
+                master1:
+                  ansible_host: 192.0.2.17
+                  rke2_node_ip: 10.80.0.18
+                  rke2_role: server
+                master2:
+                  ansible_host: 192.0.2.19
+                  rke2_node_ip: 10.80.0.20
+                  rke2_role: server
+                master3:
+                  ansible_host: 192.0.2.21
+                  rke2_node_ip: 10.80.0.22
+                  rke2_role: server
+        rke2_workers:
+          hosts:
+            worker1:
+              ansible_host: 192.0.2.23
+              rke2_node_ip: 10.80.0.24
+              rke2_role: worker
+            worker3:
+              ansible_host: 192.0.2.25
+              rke2_node_ip: 10.80.0.26
+              rke2_role: worker
+            worker4:
+              ansible_host: 192.0.2.27
+              rke2_node_ip: 10.80.0.28
+              rke2_role: worker
+          children:
+            rke2_observability_workers:
+              hosts:
+                worker2:
+                  ansible_host: 192.0.2.29
+                  rke2_node_ip: 10.80.0.30
+            rke2_storage_workers:
+              hosts:
+                storage1:
+                  ansible_host: 192.0.2.31
+                  rke2_node_ip: 10.80.0.32
+                storage2:
+                  ansible_host: 192.0.2.33
+                  rke2_node_ip: 10.80.0.34
+                storage3:
+                  ansible_host: 192.0.2.35
+                  rke2_node_ip: 10.80.0.36

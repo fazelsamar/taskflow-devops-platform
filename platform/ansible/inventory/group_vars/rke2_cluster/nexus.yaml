@@ -1,0 +1,37 @@
+---
+# Nexus endpoints documented in tools-lab/docs/nexus-repository-addresses.md.
+# Cloud nodes resolve the public Nexus names through DNS. Do not pin them to a
+# Vagrant/host-only address in /etc/hosts.
+rke2_nexus_host_ip: ""
+rke2_nexus_username: repo
+rke2_nexus_password: "{{ NEXUS_REPO_PASSWORD }}"
+rke2_nexus_rke2_url: https://rke2.repo-server.example.com
+rke2_nexus_debian_url: https://debian.repo-server.example.com
+rke2_nexus_debian_security_url: >-
+  https://debian-security.repo-server.example.com
+
+# Fail closed instead of silently pulling from public registries.
+rke2_disable_registry_fallback: true
+
+rke2_registry_mirrors:
+  - registry: docker.io
+    endpoint: https://hub.repo-server.example.com
+    auth_host: hub.repo-server.example.com
+  - registry: registry.k8s.io
+    endpoint: https://k8s.repo-server.example.com
+    auth_host: k8s.repo-server.example.com
+  - registry: quay.io
+    endpoint: https://quay.repo-server.example.com
+    auth_host: quay.repo-server.example.com
+  - registry: gcr.io
+    endpoint: https://gcr.repo-server.example.com
+    auth_host: gcr.repo-server.example.com
+  - registry: ghcr.io
+    endpoint: https://ghcr.repo-server.example.com
+    auth_host: ghcr.repo-server.example.com
+  - registry: docker.elastic.co
+    endpoint: https://elastic.repo-server.example.com
+    auth_host: elastic.repo-server.example.com
+
+rke2_additional_registry_auth_hosts:
+  - registry.repo-server.example.com

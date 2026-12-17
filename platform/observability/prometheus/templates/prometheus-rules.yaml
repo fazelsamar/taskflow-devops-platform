@@ -1,0 +1,86 @@
+{{- if .Values.customRules.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "observability.fullname" . }}-cluster
+  labels:
+    {{- include "observability.labels" . | nindent 4 }}
+    release: {{ .Release.Name }}
+spec:
+  groups:
+    - name: project.cluster.availability
+      rules:
+        - alert: ProjectNodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node {{ `{{ $labels.node }}` }} is not ready"
+            description: "Kubernetes has reported node {{ `{{ $labels.node }}` }} as NotReady for more than five minutes."
+
+        - alert: ProjectPodCrashLooping
+          expr: max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m]) >= 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.pod }}` }} is crash-looping"
+            description: "Container {{ `{{ $labels.container }}` }} has remained in CrashLoopBackOff for at least five minutes."
+
+        - alert: ProjectPodRestartingTooOften
+          expr: increase(kube_pod_container_status_restarts_total[15m]) > 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.pod }}` }} is restarting frequently"
+            description: "Container {{ `{{ $labels.container }}` }} restarted more than three times in the last 15 minutes."
+
+        - alert: ProjectDeploymentUnavailable
+          expr: kube_deployment_status_replicas_unavailable > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Deployment {{ `{{ $labels.namespace }}` }}/{{ `{{ $labels.deployment }}` }} has unavailable replicas"
+            description: "At least one desired replica has been unavailable for more than ten minutes."
+
+        - alert: ProjectPrometheusTargetDown
+          expr: up == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Prometheus target {{ `{{ $labels.job }}` }} is down"
+            description: "Target {{ `{{ $labels.instance }}` }} has not been scraped successfully for more than five minutes."
+
+    - name: project.cluster.capacity
+      rules:
+        - alert: ProjectNodeCpuHigh
+          expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage on {{ `{{ $labels.instance }}` }}"
+            description: "CPU utilization has remained above 85 percent for 15 minutes."
+
+        - alert: ProjectNodeMemoryHigh
+          expr: 100 * (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 90
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory usage on {{ `{{ $labels.instance }}` }}"
+            description: "Memory utilization has remained above 90 percent for 15 minutes."
+
+        - alert: ProjectNodeFilesystemLow
+          expr: 100 * node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 10 and on (instance, device, mountpoint) node_filesystem_readonly == 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Low disk space on {{ `{{ $labels.instance }}` }}"
+            description: "Filesystem {{ `{{ $labels.mountpoint }}` }} has less than 10 percent free space."
+{{- end }}

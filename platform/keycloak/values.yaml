@@ -1,0 +1,68 @@
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.7.5"
+  pullPolicy: IfNotPresent
+
+hostname: auth.kuber.example.com
+
+credentials:
+  # Copy values-secret.example.yaml to values-secret.yaml and set create=true.
+  create: false
+  existingSecret: keycloak-credentials
+  adminUsername: admin
+  adminPassword: ""
+  databaseUsername: keycloak
+  databasePassword: ""
+
+keycloak:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+
+database:
+  image:
+    repository: docker.io/library/postgres
+    tag: "17.6"
+    pullPolicy: IfNotPresent
+  name: keycloak
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    storageClassName: ceph-block
+    accessMode: ReadWriteOnce
+    size: 5Gi
+
+realm:
+  import: true
+  name: platform
+  displayName: Pofather Platform
+  groups:
+    - platform-admins
+    - platform-operators
+    - platform-viewers
+
+ingress:
+  enabled: true
+  className: traefik
+  clusterIssuer: letsencrypt-production
+  tlsSecretName: keycloak-public-tls
+
+nodeSelector:
+  node-role.kubernetes.io/worker: worker
+
+tolerations: []
+affinity: {}

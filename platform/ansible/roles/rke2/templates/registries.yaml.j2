@@ -1,0 +1,15 @@
+---
+mirrors:
+{% for mirror in rke2_registry_mirrors %}
+  {{ mirror.registry | to_json }}:
+    endpoint:
+      - {{ mirror.endpoint | to_json }}
+{% endfor %}
+
+configs:
+{% for host in (rke2_registry_mirrors | map(attribute='auth_host') | list + rke2_additional_registry_auth_hosts) | unique %}
+  {{ host | to_json }}:
+    auth:
+      username: {{ rke2_nexus_username | to_json }}
+      password: {{ rke2_nexus_password | to_json }}
+{% endfor %}

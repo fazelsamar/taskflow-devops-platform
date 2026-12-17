@@ -1,0 +1,2 @@
+machine {{ load_balancer_nexus_debian_url | urlsplit('hostname') }} login {{ load_balancer_nexus_username }} password {{ load_balancer_nexus_password }}
+machine {{ load_balancer_nexus_debian_security_url | urlsplit('hostname') }} login {{ load_balancer_nexus_username }} password {{ load_balancer_nexus_password }}

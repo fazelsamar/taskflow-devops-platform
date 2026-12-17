@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: velero-config-demo
+  labels:
+    app.kubernetes.io/name: velero-config-demo
+    app.kubernetes.io/part-of: velero-config-only-test
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: presentation-config
+  namespace: velero-config-demo
+  labels:
+    app.kubernetes.io/name: velero-config-demo
+    app.kubernetes.io/part-of: velero-config-only-test
+data:
+  environment: demo
+  message: pofather-velero-config-restored
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: velero-demo-pod
+  namespace: velero-config-demo
+  labels:
+    app.kubernetes.io/name: velero-demo-pod
+    app.kubernetes.io/part-of: velero-config-only-test
+spec:
+  containers:
+    - name: demo
+      image: docker.io/library/busybox:1.37.0
+      command: ["sh", "-c", "echo velero-demo-running && sleep 86400"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 32Mi
+  restartPolicy: Always

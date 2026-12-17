@@ -1,0 +1,43 @@
+nameOverride: logging
+
+version: 9.4.4
+image: docker.elastic.co/kibana/kibana:9.4.4
+elasticsearchRef:
+  name: logging
+  namespace: logging
+
+nodeSelector:
+  lab.example.com/workload: observability
+tolerations:
+  - key: lab.example.com/workload
+    operator: Equal
+    value: observability
+    effect: NoSchedule
+
+publicAccess:
+  enabled: true
+  ingressClassName: traefik
+  hostname: kibana.kuber.example.com
+  clusterIssuer: letsencrypt-production
+  tlsSecretName: kibana-public-tls
+  serversTransportName: logging-kibana
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 768Mi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+provisioning:
+  enabled: true
+  image: docker.io/curlimages/curl:8.16.0
+  # The lab intentionally has one Elasticsearch data node. Kibana can create
+  # system indices with one replica, which would remain unassigned forever.
+  singleNodeElasticsearch: true
+  dataView:
+    id: kubernetes-logs
+    title: kubernetes-*
+    name: Kubernetes Logs
+    timeFieldName: "@timestamp"

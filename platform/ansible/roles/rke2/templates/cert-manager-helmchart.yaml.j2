@@ -1,0 +1,19 @@
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cert-manager
+  namespace: kube-system
+spec:
+  chart: cert-manager
+  repo: {{ rke2_helm_repository_url | to_json }}
+  version: {{ rke2_cert_manager_version | to_json }}
+  targetNamespace: {{ rke2_cert_manager_namespace | to_json }}
+  createNamespace: true
+  authSecret:
+    name: nexus-helm-auth
+  failurePolicy: abort
+  timeout: {{ rke2_addon_install_timeout | int }}s
+  valuesContent: |-
+    crds:
+      enabled: true

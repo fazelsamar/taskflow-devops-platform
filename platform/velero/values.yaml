@@ -1,0 +1,81 @@
+velero:
+  image:
+    repository: docker.io/velero/velero
+    tag: v1.18.1
+    pullPolicy: IfNotPresent
+
+  initContainers:
+    - name: velero-plugin-for-aws
+      image: docker.io/velero/velero-plugin-for-aws:v1.14.0
+      imagePullPolicy: IfNotPresent
+      volumeMounts:
+        - name: plugins
+          mountPath: /target
+
+  credentials:
+    useSecret: true
+    existingSecret: velero-minio-credentials
+
+  configuration:
+    backupStorageLocation:
+      - name: default
+        provider: aws
+        bucket: velero-backups
+        prefix: pofather
+        default: true
+        accessMode: ReadWrite
+        credential:
+          name: velero-minio-credentials
+          key: cloud
+        config:
+          region: us-east-1
+          s3ForcePathStyle: "true"
+          s3Url: https://minio.repo-server.example.com
+          checksumAlgorithm: ""
+    volumeSnapshotLocation: []
+    # This installation protects Kubernetes API resources only. Persistent
+    # volume data is backed up by an application/storage-specific mechanism.
+    defaultVolumesToFsBackup: false
+    defaultBackupTTL: 720h
+    logFormat: json
+
+  backupsEnabled: true
+  snapshotsEnabled: false
+  deployNodeAgent: false
+
+  nodeSelector:
+    node-role.kubernetes.io/worker: worker
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  metrics:
+    enabled: true
+    serviceMonitor:
+      autodetect: true
+      enabled: false
+    nodeAgentPodMonitor:
+      autodetect: true
+      enabled: false
+
+  schedules:
+    platform-daily:
+      disabled: false
+      # Enable only after the API/etcd stability incident is resolved.
+      paused: true
+      schedule: "0 1 * * *"
+      useOwnerReferencesInBackup: false
+      template:
+        ttl: 720h
+        storageLocation: default
+        defaultVolumesToFsBackup: false
+        excludedNamespaces:
+          - kube-system
+          - velero
+        excludedResources:
+          - events
+          - events.events.k8s.io

@@ -1,0 +1,34 @@
+---
+# Add the new host to rke2_workers in inventory/host.yaml, then limit this
+# playbook to that inventory name. The readiness check runs on the first
+# control-plane because agents do not carry an administrator kubeconfig.
+- name: Add RKE2 worker nodes
+  hosts: rke2_workers
+  become: true
+  gather_facts: true
+  serial: 1
+  pre_tasks:
+    - name: Require an explicit inventory limit for node enrollment
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | length > 0
+        fail_msg: >-
+          Add the host to rke2_workers and rerun with --limit <new-host>.
+  roles:
+    - role: rke2
+      tags: rke2
+
+  post_tasks:
+    - name: Wait for the new worker node to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - "node/{{ inventory_hostname }}"
+          - --for=condition=Ready
+          - --timeout=600s
+      delegate_to: "{{ groups['rke2_control_plane'][0] }}"
+      changed_when: false

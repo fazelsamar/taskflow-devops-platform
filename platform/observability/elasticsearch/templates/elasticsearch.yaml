@@ -1,0 +1,77 @@
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: {{ include "elasticsearch.name" . }}
+  labels:
+    {{- include "elasticsearch.labels" . | nindent 4 }}
+spec:
+  version: {{ .Values.version | quote }}
+  image: {{ .Values.image | quote }}
+  {{- if .Values.storage.persistent }}
+  # Keep the PVC if the Elasticsearch resource/release is deleted. Scale-down
+  # still follows ECK's normal cleanup behavior.
+  volumeClaimDeletePolicy: DeleteOnScaledownOnly
+  {{- end }}
+  http:
+    service:
+      spec:
+        type: ClusterIP
+    tls:
+      selfSignedCertificate:
+        disabled: false
+  nodeSets:
+    - name: default
+      count: 1
+      config:
+        node.roles:
+          - master
+          - data
+          - ingest
+        node.store.allow_mmap: false
+        xpack.ml.enabled: false
+      podTemplate:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: observability
+        spec:
+          nodeSelector:
+            {{- toYaml .Values.nodeSelector | nindent 12 }}
+          tolerations:
+            {{- toYaml .Values.tolerations | nindent 12 }}
+          securityContext:
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          {{- if not .Values.storage.persistent }}
+          volumes:
+            - name: elasticsearch-data
+              emptyDir:
+                sizeLimit: {{ .Values.storage.ephemeralSize }}
+          {{- end }}
+          containers:
+            - name: elasticsearch
+              env:
+                - name: ES_JAVA_OPTS
+                  value: {{ printf "-Xms%s -Xmx%s" .Values.jvm.heap .Values.jvm.heap | quote }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
+      {{- if .Values.storage.persistent }}
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes:
+              {{- toYaml .Values.storage.accessModes | nindent 14 }}
+            storageClassName: {{ .Values.storage.storageClassName | quote }}
+            resources:
+              requests:
+                storage: {{ .Values.storage.size }}
+      {{- end }}

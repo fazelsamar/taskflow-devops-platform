@@ -1,0 +1,153 @@
+nameOverride: ""
+fullnameOverride: ""
+
+imagePullSecrets:
+  - name: nexus-registry-auth
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
+  name: ""
+
+runtimeSecret:
+  # This secret is deliberately not stored in Git. See the repository README.
+  name: taskflow-runtime
+
+backend:
+  replicaCount: 2
+  image:
+    repository: registry.repo-server.example.com/lab/taskflow/backend
+    tag: replace-me
+    pullPolicy: IfNotPresent
+  service:
+    port: 8000
+  config:
+    appName: TaskFlow API
+    appVersion: "1.0.0"
+    logLevel: INFO
+    corsOrigins: "*"
+    dbConnectRetries: "10"
+    dbConnectRetryDelay: "2"
+    redisHost: redis
+    redisPort: "6379"
+    redisDb: "0"
+    cacheTtlSeconds: "30"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 50
+    targetMemoryUtilizationPercentage: 85
+    behavior:
+      scaleUpPeriodSeconds: 60
+      scaleDownPeriodSeconds: 60
+      scaleDownStabilizationWindowSeconds: 60
+  vpa:
+    # Recommendation-only on the Backend because HPA already controls CPU and
+    # memory. Applying VPA recommendations automatically to this same target
+    # would change the denominator used by HPA and create competing loops.
+    enabled: false
+    updateMode: "Off"
+    minAllowed:
+      cpu: 50m
+      memory: 96Mi
+    maxAllowed:
+      cpu: "1"
+      memory: 1Gi
+
+frontend:
+  replicaCount: 2
+  image:
+    repository: registry.repo-server.example.com/lab/taskflow/frontend
+    tag: replace-me
+    pullPolicy: IfNotPresent
+  service:
+    port: 80
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+
+postgresql:
+  enabled: true
+  image:
+    repository: hub.repo-server.example.com/library/postgres
+    tag: "17-alpine"
+    pullPolicy: IfNotPresent
+  storage:
+    size: 5Gi
+    storageClassName: ""
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+redis:
+  enabled: true
+  image:
+    repository: hub.repo-server.example.com/library/redis
+    tag: "7-alpine"
+    pullPolicy: IfNotPresent
+  storage:
+    size: 2Gi
+    storageClassName: ""
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+gateway:
+  enabled: true
+  className: envoy
+  hostname: taskflow.apps.kuber.example.com
+  tls:
+    enabled: false
+    secretName: taskflow-tls
+    createCertificate: false
+    issuerRef:
+      name: letsencrypt-production
+      kind: ClusterIssuer
+
+ingress:
+  # The public load balancer forwards ports 80/443 to Traefik's NodePorts.
+  # Keep the Envoy Gateway resources for Gateway API validation, while this
+  # Ingress exposes the same frontend through the cluster's public entrypoint.
+  enabled: false
+  className: traefik
+  hostname: taskflow.apps.kuber.example.com
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: taskflow-tls
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true

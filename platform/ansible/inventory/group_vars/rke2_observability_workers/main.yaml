@@ -1,0 +1,9 @@
+---
+# This group remains part of rke2_workers but is reserved for observability.
+rke2_role: worker
+rke2_additional_node_roles:
+  - observability
+rke2_additional_node_labels:
+  - lab.example.com/workload=observability
+rke2_node_taints:
+  - lab.example.com/workload=observability:NoSchedule

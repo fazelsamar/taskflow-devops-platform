@@ -1,0 +1,9 @@
+---
+- name: Install the Docker Compose plugin
+  ansible.builtin.apt:
+    name: docker-compose-plugin
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  environment: "{{ proxy_env | default({}, true) }}"
+  tags: install_compose

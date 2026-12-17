@@ -1,0 +1,278 @@
+stages:
+  - test
+  - analyze
+  - build
+  - release
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: "$CI_COMMIT_BRANCH"
+    - if: '$CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"'
+
+# The Runner permits job images only from the authenticated internal Nexus registries.
+default:
+  tags:
+    - vmware-docker
+  interruptible: true
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - stuck_or_timeout_failure
+
+variables:
+  NEXUS_PROXY_REGISTRY: "hub.repo-server.example.com"
+  NEXUS_REGISTRY: "registry.repo-server.example.com"
+  NEXUS_USERNAME: "repo"
+  IMAGE_NAMESPACE: "lab/taskflow"
+  BACKEND_IMAGE: "$NEXUS_REGISTRY/$IMAGE_NAMESPACE/backend"
+  FRONTEND_IMAGE: "$NEXUS_REGISTRY/$IMAGE_NAMESPACE/frontend"
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+  SONAR_HOST_URL: "https://sonarqube.example.com"
+
+pipeline:context:
+  stage: test
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/library/alpine:3.21"
+    entrypoint: [""]
+  script:
+    - echo "Pipeline source=$CI_PIPELINE_SOURCE ref=$CI_COMMIT_REF_NAME sha=$CI_COMMIT_SHORT_SHA"
+
+backend:quality:
+  stage: test
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/astral/uv:python3.14-alpine"
+    entrypoint: [""]
+  cache:
+    key:
+      files:
+        - back/uv.lock
+      prefix: backend
+    paths:
+      - .cache/uv/
+  before_script:
+    - cd back
+    - uv sync --frozen --dev
+  script:
+    - uv run ruff check .
+    - uv run pytest -q --cov=. --cov-report=term-missing --cov-report=xml:coverage.xml --junitxml=pytest-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: back/pytest-report.xml
+    paths:
+      - back/coverage.xml
+    expire_in: 1 day
+  rules:
+    - if: '$CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"'
+    - changes:
+        - back/**/*
+        - .gitlab-ci.yml
+
+frontend:quality:
+  stage: test
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/library/node:22-alpine"
+    entrypoint: [""]
+  cache:
+    key:
+      files:
+        - front/package-lock.json
+      prefix: frontend
+    paths:
+      - .cache/npm/
+  before_script:
+    - cd front
+    - npm ci --no-audit --no-fund
+  script:
+    - npm run lint
+    - npm test -- --coverage --coverage.reporter=lcov --coverage.reporter=text
+    - npm run build
+  artifacts:
+    when: always
+    paths:
+      - front/coverage/lcov.info
+    expire_in: 1 day
+  rules:
+    - if: '$CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"'
+    - changes:
+        - front/**/*
+        - .gitlab-ci.yml
+
+.sonarqube-analysis:
+  stage: analyze
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/sonarsource/sonar-scanner-cli:latest"
+    entrypoint: [""]
+  variables:
+    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+    GIT_DEPTH: "0"
+  cache:
+    key: sonar-scanner
+    paths:
+      - .sonar/cache/
+  script:
+    - ': "${SONAR_TOKEN:?Set the masked and protected SonarQube token}"'
+    - cd "$SONAR_PROJECT_DIR"
+    - sonar-scanner -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300
+  allow_failure: false
+
+backend:sonar:
+  extends: .sonarqube-analysis
+  needs:
+    - job: backend:quality
+      artifacts: true
+  variables:
+    SONAR_PROJECT_DIR: "back"
+  before_script:
+    - export SONAR_TOKEN="$SONAR_BACKEND_TOKEN"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - back/**/*
+        - .gitlab-ci.yml
+
+frontend:sonar:
+  extends: .sonarqube-analysis
+  needs:
+    - job: frontend:quality
+      artifacts: true
+  variables:
+    SONAR_PROJECT_DIR: "front"
+  before_script:
+    - export SONAR_TOKEN="$SONAR_FRONTEND_TOKEN"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - front/**/*
+        - .gitlab-ci.yml
+
+.build-image:
+  stage: build
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/moby/buildkit:rootless"
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox --config /tmp/buildkitd.toml"
+  before_script:
+    - ': "${NEXUS_PASSWORD:?Set the masked CI/CD variable NEXUS_PASSWORD}"'
+    - mkdir -p "$HOME/.docker"
+    - |
+      AUTH="$(printf '%s:%s' "$NEXUS_USERNAME" "$NEXUS_PASSWORD" | base64 | tr -d '\n')"
+      printf '{"auths":{"%s":{"auth":"%s"},"%s":{"auth":"%s"}}}\n' \
+        "$NEXUS_PROXY_REGISTRY" "$AUTH" \
+        "$NEXUS_REGISTRY" "$AUTH" \
+        > "$HOME/.docker/config.json"
+    - |
+      cat > /tmp/buildkitd.toml <<EOF
+      [registry."docker.io"]
+        mirrors = ["$NEXUS_PROXY_REGISTRY"]
+      EOF
+backend:image:
+  extends: .build-image
+  needs:
+    - backend:sonar
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - back/**/*
+        - .gitlab-ci.yml
+  script:
+    - |
+      IMAGE_NAMES="$BACKEND_IMAGE:$CI_COMMIT_SHA"
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        IMAGE_NAMES="$IMAGE_NAMES,$BACKEND_IMAGE:$CI_COMMIT_TAG"
+      fi
+
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=back \
+        --local dockerfile=back \
+        --output "type=image,name=$IMAGE_NAMES,push=true"
+    - printf 'BACKEND_IMAGE_TAG=%s\n' "$CI_COMMIT_SHA" > backend-image.env
+  artifacts:
+    reports:
+      dotenv: backend-image.env
+    expire_in: 1 day
+
+frontend:image:
+  extends: .build-image
+  needs:
+    - frontend:sonar
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      changes:
+        - front/**/*
+        - .gitlab-ci.yml
+  script:
+    - |
+      IMAGE_NAMES="$FRONTEND_IMAGE:$CI_COMMIT_SHA"
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        IMAGE_NAMES="$IMAGE_NAMES,$FRONTEND_IMAGE:$CI_COMMIT_TAG"
+      fi
+
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=front \
+        --local dockerfile=front \
+        --output "type=image,name=$IMAGE_NAMES,push=true"
+    - printf 'FRONTEND_IMAGE_TAG=%s\n' "$CI_COMMIT_SHA" > frontend-image.env
+  artifacts:
+    reports:
+      dotenv: frontend-image.env
+    expire_in: 1 day
+
+gitops:update-production:
+  stage: release
+  image:
+    name: "$NEXUS_PROXY_REGISTRY/alpine/git:v2.49.1"
+    entrypoint: [""]
+  resource_group: production-gitops
+  needs:
+    - job: backend:image
+      artifacts: true
+      optional: true
+    - job: frontend:image
+      artifacts: true
+      optional: true
+  variables:
+    GITOPS_REPOSITORY: "https://gitlab.example.com/lab/taskflow-gitops.git"
+    GITOPS_VALUES_FILE: "charts/taskflow/values/production.yaml"
+  before_script:
+    - ': "${GITOPS_USERNAME:?Set the protected CI/CD variable GITOPS_USERNAME}"'
+    - ': "${GITOPS_TOKEN:?Set the masked and protected CI/CD variable GITOPS_TOKEN}"'
+    - umask 077
+    - printf 'machine gitlab.example.com login %s password %s\n' "$GITOPS_USERNAME" "$GITOPS_TOKEN" > "$HOME/.netrc"
+    - chmod 600 "$HOME/.netrc"
+    - git config --global user.name "taskflow-gitops-bot"
+    - git config --global user.email "gitops-bot@example.com"
+  script:
+    - GITOPS_DIR="$CI_PROJECT_DIR/.gitops-$CI_PIPELINE_ID"
+    - git clone --depth 1 --branch main "$GITOPS_REPOSITORY" "$GITOPS_DIR"
+    - cd "$GITOPS_DIR"
+    - |
+      if [ -n "${BACKEND_IMAGE_TAG:-}" ]; then
+        sed -i -E "s/^backendImageTag:.*/backendImageTag: \"${BACKEND_IMAGE_TAG}\"/" "$GITOPS_VALUES_FILE"
+      fi
+      if [ -n "${FRONTEND_IMAGE_TAG:-}" ]; then
+        sed -i -E "s/^frontendImageTag:.*/frontendImageTag: \"${FRONTEND_IMAGE_TAG}\"/" "$GITOPS_VALUES_FILE"
+      fi
+    - grep -E '^(backendImageTag|frontendImageTag):' "$GITOPS_VALUES_FILE"
+    - |
+      if git diff --quiet -- "$GITOPS_VALUES_FILE"; then
+        echo "GitOps image tags are already current."
+        exit 0
+      fi
+    - git add "$GITOPS_VALUES_FILE"
+    - 'git commit -m "chore(images): deploy ${CI_COMMIT_SHORT_SHA} [skip ci]"'
+    - git push origin HEAD:main
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $GITOPS_DEPLOY_ENABLED == "true"'
+      changes:
+        - back/**/*
+        - front/**/*
+        - .gitlab-ci.yml

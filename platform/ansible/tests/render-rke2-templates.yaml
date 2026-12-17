@@ -1,0 +1,182 @@
+---
+- name: Render and validate RKE2 role templates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../roles/rke2/defaults/main.yaml
+  tasks:
+    - name: Set the enabled lab feature values
+      ansible.builtin.set_fact:
+        rke2_role: server
+        rke2_bootstrap_server_host: localhost
+        rke2_node_ip: 10.80.0.37
+        rke2_token: test-token-with-at-least-sixteen-characters
+        rke2_nexus_password: test-password
+        rke2_rancher_bootstrap_password: test-rancher-password
+        rke2_addons_enabled: true
+        rke2_base_domain: example.test
+        rke2_rancher_hostname: rancher.example.test
+        rke2_disable_kube_proxy: true
+        rke2_cilium_kube_proxy_replacement: true
+        rke2_cilium_l2_announcements: true
+        rke2_cilium_lb_ipam_enabled: true
+        rke2_cilium_lb_pool_start: 10.80.0.14
+        rke2_cilium_lb_pool_stop: 10.80.0.42
+        rke2_control_plane_registration_address: 10.80.0.43
+
+    - name: Render the RKE2 node configuration
+      ansible.builtin.template:
+        src: ../roles/rke2/templates/config.yaml.j2
+        dest: /tmp/rke2-config.test.yaml
+        mode: "0600"
+
+    - name: Select an additional combined server
+      ansible.builtin.set_fact:
+        rke2_role: server
+        rke2_bootstrap_server_host: master1
+
+    - name: Render the additional combined server configuration
+      ansible.builtin.template:
+        src: ../roles/rke2/templates/config.yaml.j2
+        dest: /tmp/rke2-server-member.test.yaml
+        mode: "0600"
+
+    - name: Render the RKE2 Cilium Helm configuration
+      ansible.builtin.template:
+        src: ../roles/rke2/templates/rke2-cilium-config.yaml.j2
+        dest: /tmp/rke2-cilium-config.test.yaml
+        mode: "0600"
+
+    - name: Select dedicated observability worker values
+      ansible.builtin.set_fact:
+        rke2_role: worker
+        rke2_additional_node_roles:
+          - observability
+        rke2_additional_node_labels:
+          - lab.example.com/workload=observability
+        rke2_node_taints:
+          - lab.example.com/workload=observability:NoSchedule
+
+    - name: Render a dedicated observability worker configuration
+      ansible.builtin.template:
+        src: ../roles/rke2/templates/config.yaml.j2
+        dest: /tmp/rke2-observability-worker.test.yaml
+        mode: "0600"
+
+    - name: Render the Cilium LoadBalancer resources
+      ansible.builtin.template:
+        src: ../roles/rke2/templates/cilium-loadbalancer.yaml.j2
+        dest: /tmp/cilium-loadbalancer.test.yaml
+        mode: "0600"
+
+    - name: Render the platform add-on resources
+      ansible.builtin.template:
+        src: "../roles/rke2/templates/{{ item }}.yaml.j2"
+        dest: "/tmp/{{ item }}.test.yaml"
+        mode: "0600"
+      loop:
+        - addon-secrets
+        - cert-manager-helmchart
+        - traefik-helmchart
+        - envoy-gateway-helmchart
+        - envoy-gateway-class
+        - rancher-helmchart
+
+    - name: Parse every rendered document as YAML
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - >-
+            import pathlib, yaml;
+            paths = pathlib.Path('/tmp').glob('*.test.yaml');
+            [list(yaml.safe_load_all(path.read_text())) for path in paths]
+      changed_when: false
+
+    - name: Read the rendered RKE2 configuration
+      ansible.builtin.slurp:
+        src: /tmp/rke2-config.test.yaml
+      register: rendered_rke2_config
+
+    - name: Read the rendered Cilium Helm configuration
+      ansible.builtin.slurp:
+        src: /tmp/rke2-cilium-config.test.yaml
+      register: rendered_rke2_cilium_config
+
+    - name: Read the rendered additional combined server configuration
+      ansible.builtin.slurp:
+        src: /tmp/rke2-server-member.test.yaml
+      register: rendered_rke2_server_member_config
+
+    - name: Read the rendered observability worker configuration
+      ansible.builtin.slurp:
+        src: /tmp/rke2-observability-worker.test.yaml
+      register: rendered_observability_worker_config
+
+    - name: Read the rendered LoadBalancer resources
+      ansible.builtin.slurp:
+        src: /tmp/cilium-loadbalancer.test.yaml
+      register: rendered_cilium_loadbalancer
+
+    - name: Read the rendered Rancher HelmChart
+      ansible.builtin.slurp:
+        src: /tmp/rancher-helmchart.test.yaml
+      register: rendered_rancher_helmchart
+
+    - name: Read the rendered Envoy GatewayClass
+      ansible.builtin.slurp:
+        src: /tmp/envoy-gateway-class.test.yaml
+      register: rendered_envoy_gateway_class
+
+    - name: Verify that enabled features reached the rendered files
+      ansible.builtin.assert:
+        that:
+          - >-
+            'disable-kube-proxy: true' in
+            (rendered_rke2_config.content | b64decode)
+          - >-
+            'server: "https://10.80.0.43:9345"' in
+            (rendered_rke2_server_member_config.content | b64decode)
+          - >-
+            'disable-etcd:' not in
+            (rendered_rke2_server_member_config.content | b64decode)
+          - >-
+            'disable-apiserver:' not in
+            (rendered_rke2_server_member_config.content | b64decode)
+          - >-
+            'node-role.kubernetes.io/control-plane=control-plane' not in
+            (rendered_rke2_server_member_config.content | b64decode)
+          - >-
+            'node-role.kubernetes.io/etcd=etcd' not in
+            (rendered_rke2_server_member_config.content | b64decode)
+          - >-
+            'kubeProxyReplacement: true' in
+            (rendered_rke2_cilium_config.content | b64decode)
+          - >-
+            'l2announcements:' in
+            (rendered_rke2_cilium_config.content | b64decode)
+          - >-
+            'node-role.kubernetes.io/worker=worker' not in
+            (rendered_observability_worker_config.content | b64decode)
+          - >-
+            'node-role.kubernetes.io/observability=observability' not in
+            (rendered_observability_worker_config.content | b64decode)
+          - >-
+            'lab.example.com/workload=observability:NoSchedule' in
+            (rendered_observability_worker_config.content | b64decode)
+          - >-
+            'start: "10.80.0.14"' in
+            (rendered_cilium_loadbalancer.content | b64decode)
+          - >-
+            'kind: CiliumL2AnnouncementPolicy' in
+            (rendered_cilium_loadbalancer.content | b64decode)
+          - >-
+            'hostname: "rancher.example.test"' in
+            (rendered_rancher_helmchart.content | b64decode)
+          - >-
+            'failureThreshold: 60' in
+            (rendered_rancher_helmchart.content | b64decode)
+          - >-
+            'kind: GatewayClass' in
+            (rendered_envoy_gateway_class.content | b64decode)

@@ -1,0 +1,17 @@
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: cluster-config-demo
+  namespace: velero
+spec:
+  includedNamespaces:
+    - velero-config-demo
+  includedResources:
+    - pods
+  labelSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: velero-config-only-test
+  storageLocation: default
+  snapshotVolumes: false
+  defaultVolumesToFsBackup: false
+  ttl: 168h

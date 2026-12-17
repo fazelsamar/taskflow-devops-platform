@@ -1,0 +1,41 @@
+---
+# Add one combined control-plane/etcd server at a time. Every host in this
+# group must set rke2_role: server.
+- name: Add a combined RKE2 control-plane and etcd server
+  hosts: rke2_control_plane
+  become: true
+  gather_facts: true
+  serial: 1
+  pre_tasks:
+    - name: Require an explicit inventory limit for node enrollment
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit | length > 0
+          - inventory_hostname != groups['rke2_control_plane'][0]
+          - rke2_role == 'server'
+        fail_msg: >-
+          Add one combined server to rke2_control_plane with rke2_role=server
+          and rerun with --limit <new-master>. Do not target bootstrap master1.
+  roles:
+    - role: rke2
+      tags: rke2
+
+  post_tasks:
+    - name: Wait for the new control-plane node to become Ready
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - "node/{{ inventory_hostname }}"
+          - --for=condition=Ready
+          - --timeout=600s
+      changed_when: false
+
+    - name: Remind the operator to refresh HAProxy
+      ansible.builtin.debug:
+        msg: >-
+          Run load-balancer.yaml so ports 6443 and 9345 include
+          {{ inventory_hostname }}.

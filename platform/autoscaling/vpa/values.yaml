@@ -1,0 +1,46 @@
+vertical-pod-autoscaler:
+  admissionController:
+    replicas: 1
+    nodeSelector:
+      node-role.kubernetes.io/worker: worker
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+    registerWebhook: false
+    certGen:
+      enabled: true
+
+  recommender:
+    replicas: 1
+    # Fetch Metrics Server samples and refresh recommendations every minute.
+    extraArgs:
+      - --recommender-interval=1m0s
+    nodeSelector:
+      node-role.kubernetes.io/worker: worker
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        cpu: 200m
+        memory: 768Mi
+
+  updater:
+    replicas: 1
+    # Evaluate pods for resource updates every minute.
+    extraArgs:
+      - --in-place-skip-disruption-budget=true
+      - --updater-interval=1m0s
+    nodeSelector:
+      node-role.kubernetes.io/worker: worker
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi

@@ -1,0 +1,5 @@
+# Managed by Ansible. Debian packages are served only through Nexus.
+deb {{ rke2_nexus_debian_url }} {{ rke2_debian_suite }} main contrib non-free-firmware
+deb {{ rke2_nexus_debian_url }} {{ rke2_debian_suite }}-updates main contrib non-free-firmware
+deb {{ rke2_nexus_debian_url }} {{ rke2_debian_suite }}-backports main contrib non-free-firmware
+deb {{ rke2_nexus_debian_security_url }} {{ rke2_debian_suite }}-security main contrib non-free-firmware

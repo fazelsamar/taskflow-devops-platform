@@ -1,0 +1,80 @@
+---
+sonarqube_version: 26.9.0.129388-community
+sonarqube_image: >-
+  hub.repo-server.example.com/library/sonarqube:{{ sonarqube_version }}
+sonarqube_postgres_version: 17.11-alpine3.24
+sonarqube_postgres_image: >-
+  hub.repo-server.example.com/library/postgres:{{ sonarqube_postgres_version }}
+sonarqube_traefik_version: v3.7.13
+sonarqube_traefik_image: >-
+  hub.repo-server.example.com/library/traefik:{{ sonarqube_traefik_version }}
+
+sonarqube_base_dir: /opt/sonarqube
+sonarqube_container_name: sonarqube
+sonarqube_postgres_container_name: sonarqube-postgres
+sonarqube_network_name: sonarqube
+sonarqube_service_name: sonarqube
+sonarqube_postgres_service_name: sonarqube-postgresql
+sonarqube_traefik_service_name: sonarqube-traefik
+sonarqube_traefik_container_name: sonarqube-traefik
+sonarqube_bind_address: 127.0.0.1
+sonarqube_port: 9000
+sonarqube_memory: 6g
+sonarqube_postgres_memory: 1g
+
+sonarqube_database_name: sonarqube
+sonarqube_database_user: sonarqube
+sonarqube_database_password: ""
+sonarqube_admin_password: ""
+sonarqube_auth_jwt_secret: ""
+
+sonarqube_domain: sonarqube.example.com
+sonarqube_arvancloud_api_key: ""
+sonarqube_acme_email: ops@example.com
+sonarqube_acme_dns_provider: arvancloud
+sonarqube_acme_dns_resolvers: 1.1.1.1:53,8.8.8.8:53
+sonarqube_acme_ca_server: ""
+sonarqube_acme_storage: /acme/acme.json
+sonarqube_traefik_acme_volume: sonarqube_traefik_acme
+
+sonarqube_nexus_registry: hub.repo-server.example.com
+sonarqube_nexus_username: repo
+sonarqube_nexus_password: ""
+
+# Declarative SonarQube application provisioning.
+sonarqube_provisioning_enabled: true
+sonarqube_projects: []
+sonarqube_project_visibility: private
+sonarqube_new_code_definition_type: NUMBER_OF_DAYS
+sonarqube_new_code_definition_value: "30"
+
+sonarqube_quality_gate_name: TaskFlow Gate
+sonarqube_quality_gate_manage_exact: true
+sonarqube_quality_gate_conditions:
+  - metric: new_violations
+    op: GT
+    error: "0"
+  - metric: new_coverage
+    op: LT
+    error: "80"
+  - metric: new_duplicated_lines_density
+    op: GT
+    error: "3"
+  - metric: new_security_hotspots_reviewed
+    op: LT
+    error: "100"
+
+# SonarQube only reveals a generated token once. Keep the controller-side
+# copies outside Git; rotation must be requested explicitly.
+sonarqube_manage_analysis_tokens: true
+sonarqube_rotate_analysis_tokens: false
+sonarqube_analysis_token_output_dir: >-
+  {{ lookup('env', 'HOME') }}/.config/devops-bootcamp-final-project/sonarqube
+
+sonarqube_volumes:
+  - sonarqube_data
+  - sonarqube_extensions
+  - sonarqube_logs
+  - sonarqube_temp
+  - sonarqube_postgres_data
+  - "{{ sonarqube_traefik_acme_volume }}"

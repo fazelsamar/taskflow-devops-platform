@@ -1,0 +1,115 @@
+{{- if .Values.provisioning.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kibana.name" . }}-provision-data-view
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-weight: "10"
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "kibana.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      containers:
+        - name: provision-data-view
+          image: {{ .Values.provisioning.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.elasticsearchRef.name }}-es-elastic-user
+                  key: elastic
+          command:
+            - /bin/sh
+            - -ec
+          args:
+            - |
+              endpoint="https://{{ include "kibana.name" . }}-kb-http.{{ .Release.Namespace }}.svc:5601"
+              elastic_endpoint="https://{{ .Values.elasticsearchRef.name }}-es-http.{{ .Values.elasticsearchRef.namespace }}.svc:9200"
+              attempts=0
+              until curl --silent --show-error --fail \
+                --cacert /usr/share/kibana-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                "${endpoint}/api/status" >/dev/null; do
+                attempts=$((attempts + 1))
+                if [ "${attempts}" -ge 60 ]; then
+                  echo "Kibana did not become ready in time" >&2
+                  exit 1
+                fi
+                sleep 10
+              done
+
+              if curl --silent --fail \
+                --cacert /usr/share/kibana-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                "${endpoint}/api/data_views/data_view/{{ .Values.provisioning.dataView.id }}" >/dev/null; then
+                echo "Kibana data view already exists"
+              else
+                curl --silent --show-error --fail \
+                  --cacert /usr/share/kibana-ca/tls.crt \
+                  --user "elastic:${ELASTIC_PASSWORD}" \
+                  --request POST \
+                  --header 'Content-Type: application/json' \
+                  --header 'kbn-xsrf: observability-chart' \
+                  --data '{"data_view":{"id":"{{ .Values.provisioning.dataView.id }}","title":"{{ .Values.provisioning.dataView.title }}","name":"{{ .Values.provisioning.dataView.name }}","timeFieldName":"{{ .Values.provisioning.dataView.timeFieldName }}"}}' \
+                  "${endpoint}/api/data_views/data_view"
+              fi
+
+              {{- if .Values.provisioning.singleNodeElasticsearch }}
+              # There is no second Elasticsearch node on which replicas could
+              # be assigned. This also covers system indices created by Kibana
+              # after the Elasticsearch chart's bootstrap hook has run.
+              curl --silent --show-error --fail \
+                --cacert /usr/share/elastic-ca/tls.crt \
+                --user "elastic:${ELASTIC_PASSWORD}" \
+                --request PUT \
+                --header 'Content-Type: application/json' \
+                --data '{"index":{"number_of_replicas":0}}' \
+                "${elastic_endpoint}/_all/_settings?expand_wildcards=all"
+              {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 100
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: kibana-ca
+              mountPath: /usr/share/kibana-ca
+              readOnly: true
+            - name: elastic-ca
+              mountPath: /usr/share/elastic-ca
+              readOnly: true
+      volumes:
+        - name: kibana-ca
+          secret:
+            secretName: {{ include "kibana.name" . }}-kb-http-certs-public
+        - name: elastic-ca
+          secret:
+            secretName: {{ .Values.elasticsearchRef.name }}-es-http-certs-public
+{{- end }}

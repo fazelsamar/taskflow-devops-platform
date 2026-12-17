@@ -1,0 +1,8 @@
+---
+- name: Restart RKE2
+  ansible.builtin.systemd:
+    name: "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+    state: restarted
+    daemon_reload: true
+    no_block: true
+  listen: Restart RKE2

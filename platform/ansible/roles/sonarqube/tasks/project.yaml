@@ -1,0 +1,111 @@
+---
+- name: Check whether the managed project exists
+  ansible.builtin.uri:
+    url: >-
+      http://127.0.0.1:{{ sonarqube_port }}/api/projects/search?projectKeys={{
+      sonarqube_managed_project.key | urlencode }}
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_project_search
+  no_log: true
+
+- name: Create a missing managed project
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/projects/create"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      project: "{{ sonarqube_managed_project.key }}"
+      name: "{{ sonarqube_managed_project.name }}"
+      mainBranch: main
+      visibility: "{{ sonarqube_project_visibility }}"
+      newCodeDefinitionType: "{{ sonarqube_new_code_definition_type }}"
+      newCodeDefinitionValue: >-
+        {{ sonarqube_new_code_definition_value
+           if sonarqube_new_code_definition_type == 'NUMBER_OF_DAYS'
+           else omit }}
+    status_code: 200
+  changed_when: true
+  when: sonarqube_project_search.json.components | length == 0
+  no_log: true
+
+- name: Refresh the managed project state
+  ansible.builtin.uri:
+    url: >-
+      http://127.0.0.1:{{ sonarqube_port }}/api/projects/search?projectKeys={{
+      sonarqube_managed_project.key | urlencode }}
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_project_state
+  no_log: true
+
+- name: Enforce managed project visibility
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/projects/update_visibility"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      project: "{{ sonarqube_managed_project.key }}"
+      visibility: "{{ sonarqube_project_visibility }}"
+    status_code: 204
+  changed_when: true
+  when: >-
+    sonarqube_project_state.json.components[0].visibility != sonarqube_project_visibility
+  no_log: true
+
+- name: Read the project's selected quality gate
+  ansible.builtin.uri:
+    url: >-
+      http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/get_by_project?project={{
+      sonarqube_managed_project.key | urlencode }}
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_project_quality_gate
+  no_log: true
+
+- name: Associate the managed quality gate with the project
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/select"
+    method: POST
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    body_format: form-urlencoded
+    body:
+      gateName: "{{ sonarqube_quality_gate_name }}"
+      projectKey: "{{ sonarqube_managed_project.key }}"
+    status_code: 204
+  changed_when: true
+  when: >-
+    sonarqube_project_quality_gate.json.qualityGate.name != sonarqube_quality_gate_name
+  no_log: true
+
+- name: Verify the project's managed quality gate association
+  ansible.builtin.uri:
+    url: >-
+      http://127.0.0.1:{{ sonarqube_port }}/api/qualitygates/get_by_project?project={{
+      sonarqube_managed_project.key | urlencode }}
+    url_username: admin
+    url_password: "{{ sonarqube_admin_password }}"
+    force_basic_auth: true
+    status_code: 200
+    return_content: true
+  register: sonarqube_verified_project_quality_gate
+  failed_when: >-
+    sonarqube_verified_project_quality_gate.json.qualityGate.name != sonarqube_quality_gate_name
+  no_log: true

@@ -1,0 +1,12 @@
+Rook/Ceph has been submitted to the cluster.
+
+Watch cluster health:
+  kubectl -n {{ .Release.Namespace }} get cephcluster,pods
+  kubectl -n {{ .Release.Namespace }} exec deploy/rook-ceph-tools -- ceph status
+
+Check dynamic storage:
+  kubectl get storageclass ceph-block
+  kubectl get csidriver
+
+The chart consumes only the explicitly configured raw devices. Never format or
+mount those devices after Ceph has claimed them.

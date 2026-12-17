@@ -1,0 +1,11 @@
+apiVersion: v2
+name: eck-operator
+description: Elastic Cloud on Kubernetes operator for the observability worker
+type: application
+version: 0.1.0
+appVersion: "3.4.1"
+kubeVersion: ">=1.32.0-0"
+dependencies:
+  - name: eck-operator
+    version: "3.4.1"
+    repository: "https://charts.repo-server.example.com"

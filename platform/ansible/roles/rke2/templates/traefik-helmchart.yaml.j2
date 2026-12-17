@@ -1,0 +1,38 @@
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  chart: traefik
+  repo: {{ rke2_helm_repository_url | to_json }}
+  version: {{ rke2_traefik_version | to_json }}
+  targetNamespace: {{ rke2_traefik_namespace | to_json }}
+  createNamespace: true
+  authSecret:
+    name: nexus-helm-auth
+  failurePolicy: abort
+  timeout: {{ rke2_addon_install_timeout | int }}s
+  valuesContent: |-
+    deployment:
+      replicas: {{ rke2_traefik_replicas | int }}
+    ingressClass:
+      enabled: true
+      isDefaultClass: false
+      name: traefik
+    providers:
+      kubernetesIngress:
+        enabled: true
+      kubernetesGateway:
+        enabled: false
+    api:
+      dashboard: false
+    service:
+      spec:
+        type: NodePort
+    ports:
+      web:
+        nodePort: {{ rke2_traefik_http_node_port | int }}
+      websecure:
+        nodePort: {{ rke2_traefik_https_node_port | int }}

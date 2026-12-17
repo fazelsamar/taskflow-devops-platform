@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: taskflow-production
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: devops-final-project
+  source:
+    repoURL: https://gitlab.example.com/lab/taskflow-gitops.git
+    targetRevision: main
+    path: charts/taskflow
+    helm:
+      releaseName: taskflow
+      valueFiles:
+        - values/production.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: taskflow-production
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PruneLast=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

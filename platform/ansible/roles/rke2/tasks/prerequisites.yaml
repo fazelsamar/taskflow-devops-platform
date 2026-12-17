@@ -1,0 +1,83 @@
+---
+- name: Ensure the node has a unique expected hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Disable active swap
+  ansible.builtin.command: swapoff -a
+  when: ansible_swaptotal_mb | int > 0
+  changed_when: true
+
+- name: Disable persistent swap entries
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^(?!#)(.+\s+swap\s+.+)$'
+    replace: '# \1'
+    backup: true
+
+- name: Persist required kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/rke2.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {% for module in rke2_required_kernel_modules %}
+      {{ module }}
+      {% endfor %}
+
+- name: Load required kernel modules
+  ansible.builtin.command: "modprobe {{ item }}"
+  loop: "{{ rke2_required_kernel_modules }}"
+  changed_when: false
+
+- name: Configure Kubernetes networking sysctls
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-rke2.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward = 1
+  register: rke2_sysctl_file
+
+- name: Apply Kubernetes networking sysctls
+  ansible.builtin.command: sysctl --system
+  when: rke2_sysctl_file.changed
+  changed_when: true
+
+- name: Add local Nexus names without modifying the Windows host
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED NEXUS HOSTS"
+    block: |
+      {{ rke2_nexus_host_ip }} repo-server.example.com
+      {{ rke2_nexus_host_ip }} hub.repo-server.example.com
+      {{ rke2_nexus_host_ip }} k8s.repo-server.example.com
+      {{ rke2_nexus_host_ip }} quay.repo-server.example.com
+      {{ rke2_nexus_host_ip }} gcr.repo-server.example.com
+      {{ rke2_nexus_host_ip }} ghcr.repo-server.example.com
+      {{ rke2_nexus_host_ip }} registry.repo-server.example.com
+      {{ rke2_nexus_host_ip }} debian.repo-server.example.com
+      {{ rke2_nexus_host_ip }} debian-security.repo-server.example.com
+      {{ rke2_nexus_host_ip }} charts.repo-server.example.com
+      {{ rke2_nexus_host_ip }} rke2.repo-server.example.com
+  when: rke2_nexus_host_ip | length > 0
+
+- name: Remove obsolete local Nexus hostname overrides on cloud nodes
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED NEXUS HOSTS"
+    state: absent
+  when: rke2_nexus_host_ip | length == 0
+
+- name: Add RKE2 cluster hostnames
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED RKE2 HOSTS"
+    block: |
+      {% for host in groups['rke2_cluster'] %}
+      {{ hostvars[host].rke2_node_ip | default(hostvars[host].ansible_host) }} {{ host }}
+      {% endfor %}

@@ -1,0 +1,11 @@
+Keycloak URL:
+  https://{{ .Values.hostname }}
+
+Realm:
+  {{ .Values.realm.name }}
+
+Check the deployment:
+  kubectl -n {{ .Release.Namespace }} get pods,pvc,ingress,certificate
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "keycloak.fullname" . }} --timeout=10m
+
+Local passwords for Grafana, Argo CD and Rancher are not changed by this chart.

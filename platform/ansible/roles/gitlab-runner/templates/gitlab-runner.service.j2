@@ -1,0 +1,17 @@
+[Unit]
+Description=Dedicated GitLab Runner for devops-bootcamp-final-project
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5s
+TimeoutStopSec=45s
+ExecStartPre=-/usr/bin/docker rm --force {{ gitlab_runner_container_name }}
+ExecStart=/usr/bin/docker run --rm --name {{ gitlab_runner_container_name }} --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --publish 127.0.0.1:{{ gitlab_runner_metrics_port }}:{{ gitlab_runner_metrics_port }} --volume {{ gitlab_runner_config_dir }}:/etc/gitlab-runner --volume {{ gitlab_runner_docker_dir }}/config.json:/root/.docker/config.json:ro --volume /var/run/docker.sock:/var/run/docker.sock {{ gitlab_runner_manager_image }}
+ExecStop=/usr/bin/docker stop --time 30 {{ gitlab_runner_container_name }}
+
+[Install]
+WantedBy=multi-user.target

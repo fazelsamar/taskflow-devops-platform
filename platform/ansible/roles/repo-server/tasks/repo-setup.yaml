@@ -1,0 +1,196 @@
+---
+- name: Create repository service directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ REPO_DIRE_NAME }}"
+    - "{{ REPO_DIRE_NAME }}/traefik"
+    - "{{ REPO_DIRE_NAME }}/traefik/certs"
+    - "{{ REPO_DIRE_NAME }}/minio"
+  register: repository_directories
+
+- name: Create the repository service secrets directory
+  ansible.builtin.file:
+    path: "{{ REPO_DIRE_NAME }}/secrets"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Validate the MinIO object storage configuration
+  ansible.builtin.assert:
+    that:
+      - MINIO_ROOT_USER is defined
+      - MINIO_ROOT_USER | string | length >= 3
+      - MINIO_ROOT_PASSWORD is defined
+      - MINIO_ROOT_PASSWORD | string | length >= 8
+      - NEXUS_S3_ACCESS_KEY is defined
+      - NEXUS_S3_ACCESS_KEY | string | length >= 3
+      - NEXUS_S3_SECRET_KEY is defined
+      - NEXUS_S3_SECRET_KEY | string | length >= 8
+      - MINIO_BUCKET is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+      - MINIO_ENDPOINT is match('^https?://[^/]+(:[0-9]+)?$')
+      - >-
+        not (MINIO_VELERO_ENABLED | bool) or
+        (MINIO_VELERO_ACCESS_KEY is defined and
+         MINIO_VELERO_ACCESS_KEY | string | length >= 3)
+      - >-
+        not (MINIO_VELERO_ENABLED | bool) or
+        (MINIO_VELERO_SECRET_KEY is defined and
+         MINIO_VELERO_SECRET_KEY | string | length >= 16)
+      - >-
+        not (MINIO_VELERO_ENABLED | bool) or
+        (MINIO_VELERO_BUCKET is
+         match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'))
+    fail_msg: >-
+      Define valid MINIO_ROOT_USER, MINIO_ROOT_PASSWORD, NEXUS_S3_ACCESS_KEY,
+      NEXUS_S3_SECRET_KEY, and (when enabled) MINIO_VELERO_ACCESS_KEY and
+      MINIO_VELERO_SECRET_KEY values in Ansible Vault and check the MinIO
+      endpoint and bucket settings.
+    quiet: true
+  no_log: true
+
+- name: Validate the ArvanCloud DNS API key
+  ansible.builtin.assert:
+    that:
+      - ARVANCLOUD_API_KEY is defined
+      - ARVANCLOUD_API_KEY | length > 0
+    quiet: true
+  no_log: true
+
+- name: Install the ArvanCloud DNS API key
+  ansible.builtin.copy:
+    content: >-
+      {{ 'Apikey ' ~ ((ARVANCLOUD_API_KEY | trim) |
+      regex_replace('^(?i:apikey)\s+', '')) }}
+    dest: "{{ REPO_DIRE_NAME }}/secrets/arvancloud_api_key"
+    owner: root
+    group: root
+    mode: "0600"
+  register: arvancloud_api_key_file
+  no_log: true
+
+- name: Render the Traefik dynamic configuration
+  ansible.builtin.template:
+    src: traefik.yaml.j2
+    dest: "{{ REPO_DIRE_NAME }}/traefik/config.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render the restricted Velero MinIO policy
+  ansible.builtin.template:
+    src: minio-velero-policy.json.j2
+    dest: "{{ REPO_DIRE_NAME }}/minio/velero-policy.json"
+    owner: root
+    group: root
+    mode: "0644"
+  when: MINIO_VELERO_ENABLED | bool
+
+- name: Render the Docker Compose file
+  ansible.builtin.template:
+    src: docker-compose.yaml.j2
+    dest: "{{ REPO_DIRE_NAME }}/docker-compose.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install the MinIO root user secret
+  ansible.builtin.copy:
+    content: "{{ MINIO_ROOT_USER }}"
+    dest: "{{ REPO_DIRE_NAME }}/secrets/minio_root_user"
+    owner: root
+    group: root
+    mode: "0600"
+  register: minio_root_user_file
+  no_log: true
+
+- name: Install the MinIO root password secret
+  ansible.builtin.copy:
+    content: "{{ MINIO_ROOT_PASSWORD }}"
+    dest: "{{ REPO_DIRE_NAME }}/secrets/minio_root_password"
+    owner: root
+    group: root
+    mode: "0600"
+  register: minio_root_password_file
+  no_log: true
+
+- name: Remove legacy Nexus bootstrap files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ REPO_DIRE_NAME }}/nexus-setup-with-api.sh"
+    - "{{ REPO_DIRE_NAME }}/.nexus-configured"
+
+- name: Start the repository service stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ REPO_DIRE_NAME }}"
+    files:
+      - docker-compose.yaml
+    state: present
+  register: compose_result
+  when: >-
+    not (
+      ansible_check_mode and
+      (
+        repository_directories.changed
+        or arvancloud_api_key_file.changed
+        or minio_root_user_file.changed
+        or minio_root_password_file.changed
+      )
+    )
+
+- name: Restart Traefik after its DNS API key changes
+  community.docker.docker_compose_v2:
+    project_src: "{{ REPO_DIRE_NAME }}"
+    files:
+      - docker-compose.yaml
+    services:
+      - traefik
+    state: restarted
+  when:
+    - not ansible_check_mode
+    - arvancloud_api_key_file.changed
+    - not compose_result.changed
+
+- name: Restart MinIO after its root credentials change
+  community.docker.docker_compose_v2:
+    project_src: "{{ REPO_DIRE_NAME }}"
+    files:
+      - docker-compose.yaml
+    services:
+      - minio
+    state: restarted
+  when:
+    - not ansible_check_mode
+    - minio_root_user_file.changed or minio_root_password_file.changed
+
+- name: Show Docker Compose changes
+  ansible.builtin.debug:
+    var: compose_result.actions
+  when: compose_result is not skipped
+
+- name: Bootstrap MinIO storage for Nexus
+  ansible.builtin.import_tasks: minio-bootstrap.yaml
+  when: not ansible_check_mode
+
+- name: Bootstrap Nexus administrator access
+  ansible.builtin.import_tasks: nexus-bootstrap.yaml
+  when: not ansible_check_mode
+
+- name: Allow Nexus to access its internal object storage
+  ansible.builtin.import_tasks: nexus-ssrf.yaml
+  when: not ansible_check_mode
+
+- name: Reconcile Nexus blob stores and repositories
+  ansible.builtin.import_tasks: nexus-repositories.yaml
+  when: not ansible_check_mode
+
+- name: Reconcile Nexus security settings
+  ansible.builtin.import_tasks: nexus-security.yaml
+  when: not ansible_check_mode

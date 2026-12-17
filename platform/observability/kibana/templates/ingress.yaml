@@ -1,0 +1,77 @@
+{{- if .Values.publicAccess.enabled }}
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: {{ .Values.publicAccess.serversTransportName }}
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  serverName: {{ include "kibana.name" . }}-kb-http.{{ .Release.Namespace }}.svc
+  rootCAsSecrets:
+    - {{ include "kibana.name" . }}-kb-http-certs-public
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.publicAccess.tlsSecretName }}
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.publicAccess.tlsSecretName }}
+  dnsNames:
+    - {{ .Values.publicAccess.hostname | quote }}
+  issuerRef:
+    name: {{ .Values.publicAccess.clusterIssuer }}
+    kind: ClusterIssuer
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ include "kibana.name" . }}-https-redirect
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "kibana.name" . }}-http
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: {{ printf "Host(`%s`)" .Values.publicAccess.hostname | quote }}
+      middlewares:
+        - name: {{ include "kibana.name" . }}-https-redirect
+      services:
+        - name: {{ include "kibana.name" . }}-kb-http
+          port: 5601
+          scheme: https
+          serversTransport: {{ .Values.publicAccess.serversTransportName }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "kibana.name" . }}
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: {{ printf "Host(`%s`)" .Values.publicAccess.hostname | quote }}
+      services:
+        - name: {{ include "kibana.name" . }}-kb-http
+          port: 5601
+          scheme: https
+          serversTransport: {{ .Values.publicAccess.serversTransportName }}
+  tls:
+    secretName: {{ .Values.publicAccess.tlsSecretName }}
+{{- end }}

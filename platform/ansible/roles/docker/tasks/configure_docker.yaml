@@ -1,0 +1,17 @@
+---
+- name: docker | Manual - create directories
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d/
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make docker configuration file.
+  ansible.builtin.template:
+    src: docker-service.j2
+    dest: /etc/systemd/system/docker.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart docker

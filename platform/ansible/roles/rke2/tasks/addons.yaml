@@ -1,0 +1,309 @@
+---
+- name: Validate add-on dependencies
+  ansible.builtin.assert:
+    that:
+      - not rke2_rancher_enabled | bool or rke2_traefik_enabled | bool
+      - not rke2_rancher_enabled | bool or rke2_cert_manager_enabled | bool
+      - rke2_base_domain | length > 0
+      - rke2_helm_repository_url | length > 0
+      - rke2_rancher_replicas | int >= 1
+      - rke2_rancher_startup_probe_timeout_seconds | int >= 1
+      - rke2_rancher_startup_probe_period_seconds | int >= 1
+      - rke2_rancher_startup_probe_failure_threshold | int >= 12
+    fail_msg: >-
+      Rancher requires both Traefik and cert-manager. Define a base domain and
+      the Nexus Helm group before enabling the platform add-ons.
+
+- name: Wait for the RKE2 HelmChart CRD
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - get
+      - crd
+      - helmcharts.helm.cattle.io
+  register: rke2_helmchart_crd
+  until: rke2_helmchart_crd.rc == 0
+  retries: 60
+  delay: 10
+  changed_when: false
+
+- name: Render Nexus and Rancher add-on secrets
+  ansible.builtin.template:
+    src: addon-secrets.yaml.j2
+    dest: "{{ rke2_artifact_directory }}/addon-secrets.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Apply Nexus and Rancher add-on secrets
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - apply
+      - --filename
+      - "{{ rke2_artifact_directory }}/addon-secrets.yaml"
+  register: rke2_addon_secrets_apply
+  changed_when: >-
+    ' created' in rke2_addon_secrets_apply.stdout
+    or ' configured' in rke2_addon_secrets_apply.stdout
+  no_log: true
+
+- name: Install cert-manager through the RKE2 Helm Controller
+  when: rke2_cert_manager_enabled | bool
+  block:
+    - name: Render the cert-manager HelmChart
+      ansible.builtin.template:
+        src: cert-manager-helmchart.yaml.j2
+        dest: "{{ rke2_manifests_directory }}/cert-manager.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Apply the cert-manager HelmChart
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - apply
+          - --filename
+          - "{{ rke2_manifests_directory }}/cert-manager.yaml"
+      register: rke2_cert_manager_apply
+      changed_when: >-
+        ' created' in rke2_cert_manager_apply.stdout
+        or ' configured' in rke2_cert_manager_apply.stdout
+
+    - name: Wait for the cert-manager Helm installation
+      ansible.builtin.include_tasks: wait-helm-install.yaml
+      vars:
+        rke2_wait_helm_chart_name: cert-manager
+
+    - name: Wait for every cert-manager deployment
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - "{{ rke2_cert_manager_namespace }}"
+          - rollout
+          - status
+          - "deployment/{{ item }}"
+          - "--timeout={{ rke2_addon_install_timeout }}s"
+      loop:
+        - cert-manager
+        - cert-manager-cainjector
+        - cert-manager-webhook
+      register: rke2_cert_manager_rollout
+      until: rke2_cert_manager_rollout.rc == 0
+      retries: 3
+      delay: 10
+      changed_when: false
+
+- name: Install Traefik through the RKE2 Helm Controller
+  when: rke2_traefik_enabled | bool
+  block:
+    - name: Render the Traefik HelmChart
+      ansible.builtin.template:
+        src: traefik-helmchart.yaml.j2
+        dest: "{{ rke2_manifests_directory }}/traefik.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Apply the Traefik HelmChart
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - apply
+          - --filename
+          - "{{ rke2_manifests_directory }}/traefik.yaml"
+      register: rke2_traefik_apply
+      changed_when: >-
+        ' created' in rke2_traefik_apply.stdout
+        or ' configured' in rke2_traefik_apply.stdout
+
+    - name: Wait for the Traefik Helm installation
+      ansible.builtin.include_tasks: wait-helm-install.yaml
+      vars:
+        rke2_wait_helm_chart_name: traefik
+
+    - name: Wait for the Traefik deployment
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - "{{ rke2_traefik_namespace }}"
+          - rollout
+          - status
+          - deployment/traefik
+          - "--timeout={{ rke2_addon_install_timeout }}s"
+      register: rke2_traefik_rollout
+      until: rke2_traefik_rollout.rc == 0
+      retries: 3
+      delay: 10
+      changed_when: false
+
+- name: Install Envoy Gateway through the RKE2 Helm Controller
+  when: rke2_envoy_gateway_enabled | bool
+  block:
+    - name: Render the Envoy Gateway HelmChart
+      ansible.builtin.template:
+        src: envoy-gateway-helmchart.yaml.j2
+        dest: "{{ rke2_manifests_directory }}/envoy-gateway.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Apply the Envoy Gateway HelmChart
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - apply
+          - --filename
+          - "{{ rke2_manifests_directory }}/envoy-gateway.yaml"
+      register: rke2_envoy_gateway_apply
+      changed_when: >-
+        ' created' in rke2_envoy_gateway_apply.stdout
+        or ' configured' in rke2_envoy_gateway_apply.stdout
+
+    - name: Wait for the Envoy Gateway Helm installation
+      ansible.builtin.include_tasks: wait-helm-install.yaml
+      vars:
+        rke2_wait_helm_chart_name: envoy-gateway
+
+    - name: Wait for the Envoy Gateway deployment
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - "{{ rke2_envoy_gateway_namespace }}"
+          - rollout
+          - status
+          - deployment/envoy-gateway
+          - "--timeout={{ rke2_addon_install_timeout }}s"
+      register: rke2_envoy_gateway_rollout
+      until: rke2_envoy_gateway_rollout.rc == 0
+      retries: 3
+      delay: 10
+      changed_when: false
+
+    - name: Render the EnvoyProxy and GatewayClass
+      ansible.builtin.template:
+        src: envoy-gateway-class.yaml.j2
+        dest: "{{ rke2_artifact_directory }}/envoy-gateway-class.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Apply the EnvoyProxy and GatewayClass
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - apply
+          - --filename
+          - "{{ rke2_artifact_directory }}/envoy-gateway-class.yaml"
+      register: rke2_envoy_gateway_class_apply
+      changed_when: >-
+        ' created' in rke2_envoy_gateway_class_apply.stdout
+        or ' configured' in rke2_envoy_gateway_class_apply.stdout
+
+    - name: Wait for the Envoy GatewayClass to be accepted
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - wait
+          - gatewayclass
+          - "{{ rke2_envoy_gateway_class_name }}"
+          - --for=condition=Accepted
+          - "--timeout={{ rke2_addon_install_timeout }}s"
+      changed_when: false
+
+- name: Install Rancher through the RKE2 Helm Controller
+  when: rke2_rancher_enabled | bool
+  block:
+    - name: Render the Rancher HelmChart
+      ansible.builtin.template:
+        src: rancher-helmchart.yaml.j2
+        dest: "{{ rke2_manifests_directory }}/rancher.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Apply the Rancher HelmChart
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - apply
+          - --filename
+          - "{{ rke2_manifests_directory }}/rancher.yaml"
+      register: rke2_rancher_apply
+      changed_when: >-
+        ' created' in rke2_rancher_apply.stdout
+        or ' configured' in rke2_rancher_apply.stdout
+      no_log: true
+
+    - name: Wait for the Rancher Helm installation
+      ansible.builtin.include_tasks: wait-helm-install.yaml
+      vars:
+        rke2_wait_helm_chart_name: rancher
+
+    - name: Wait for the Rancher deployment values to be reconciled
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - "{{ rke2_rancher_namespace }}"
+          - get
+          - deployment/rancher
+          - --output
+          - jsonpath={.spec.template.spec.containers[0].startupProbe.failureThreshold}
+      register: rke2_rancher_deployment_probe_threshold
+      until:
+        - rke2_rancher_deployment_probe_threshold.rc == 0
+        - >-
+          rke2_rancher_deployment_probe_threshold.stdout | int ==
+          rke2_rancher_startup_probe_failure_threshold | int
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    - name: Wait for the Rancher deployment
+      ansible.builtin.command:
+        argv:
+          - /var/lib/rancher/rke2/bin/kubectl
+          - --kubeconfig
+          - /etc/rancher/rke2/rke2.yaml
+          - --namespace
+          - "{{ rke2_rancher_namespace }}"
+          - rollout
+          - status
+          - deployment/rancher
+          - "--timeout={{ rke2_addon_install_timeout }}s"
+      register: rke2_rancher_rollout
+      until: rke2_rancher_rollout.rc == 0
+      retries: 3
+      delay: 10
+      changed_when: false

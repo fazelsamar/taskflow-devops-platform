@@ -1,0 +1,54 @@
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: {{ include "kibana.name" . }}
+  labels:
+    {{- include "kibana.labels" . | nindent 4 }}
+spec:
+  version: {{ .Values.version | quote }}
+  image: {{ .Values.image | quote }}
+  count: 1
+  elasticsearchRef:
+    name: {{ .Values.elasticsearchRef.name }}
+    namespace: {{ .Values.elasticsearchRef.namespace }}
+  config:
+    telemetry.optIn: false
+    telemetry.allowChangingOptInStatus: false
+    # This cluster resolves container images and charts through Nexus and does
+    # not run an internal Elastic Package Registry. Prevent Fleet from making
+    # unnecessary requests to the public EPR endpoint.
+    xpack.fleet.isAirGapped: true
+    {{- if .Values.publicAccess.enabled }}
+    server.publicBaseUrl: {{ printf "https://%s" .Values.publicAccess.hostname | quote }}
+    {{- end }}
+  http:
+    service:
+      spec:
+        type: ClusterIP
+    tls:
+      selfSignedCertificate:
+        disabled: false
+  podTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: observability
+    spec:
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kibana
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault

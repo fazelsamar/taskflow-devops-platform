@@ -1,0 +1,123 @@
+---
+- name: Apply pending RKE2 configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the RKE2 service
+  ansible.builtin.systemd:
+    name: "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+    no_block: true
+
+- name: Wait for the RKE2 service to become active
+  block:
+    - name: Poll the RKE2 systemd service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+      register: rke2_service_active
+      until: rke2_service_active.stdout == 'active'
+      retries: 120
+      delay: 5
+      changed_when: false
+
+  rescue:
+    - name: Read recent RKE2 service diagnostics
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --unit
+          - "rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }}"
+          - --lines
+          - "80"
+          - --no-pager
+      register: rke2_service_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Report recent RKE2 service diagnostics
+      ansible.builtin.debug:
+        var: rke2_service_journal.stdout_lines
+
+    - name: Read direct kubelet diagnostics
+      ansible.builtin.command:
+        argv:
+          - tail
+          - --lines=120
+          - /var/lib/rancher/rke2/agent/logs/kubelet.log
+      register: rke2_kubelet_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Report direct kubelet diagnostics
+      ansible.builtin.debug:
+        var: rke2_kubelet_journal.stdout_lines
+
+    - name: Stop after the RKE2 service startup timeout
+      ansible.builtin.fail:
+        msg: >-
+          rke2-{{ 'agent' if rke2_role == 'worker' else 'server' }} did not
+          become active within 10 minutes. The recent journal is shown above.
+
+- name: Wait for the RKE2 registration endpoint
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 9345
+    timeout: 600
+  when: rke2_role == 'server'
+
+- name: Wait for the Kubernetes API endpoint
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 6443
+    timeout: 600
+  when: rke2_role == 'server'
+
+- name: Wait for the Cilium LoadBalancer IPAM CRD
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - get
+      - crd
+      - ciliumloadbalancerippools.cilium.io
+  register: rke2_cilium_lb_ipam_crd
+  until: rke2_cilium_lb_ipam_crd.rc == 0
+  retries: 60
+  delay: 10
+  changed_when: false
+  when:
+    - rke2_role == 'server'
+    - rke2_cilium_lb_ipam_enabled | bool
+
+- name: Render the Cilium LoadBalancer IPAM and L2 policy
+  ansible.builtin.template:
+    src: cilium-loadbalancer.yaml.j2
+    dest: "{{ rke2_artifact_directory }}/cilium-loadbalancer.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - rke2_role == 'server'
+    - rke2_cilium_lb_ipam_enabled | bool
+
+- name: Apply the Cilium LoadBalancer IPAM and L2 policy
+  ansible.builtin.command:
+    argv:
+      - /var/lib/rancher/rke2/bin/kubectl
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - apply
+      - -f
+      - "{{ rke2_artifact_directory }}/cilium-loadbalancer.yaml"
+  register: rke2_cilium_loadbalancer_apply
+  changed_when: >-
+    ' created' in rke2_cilium_loadbalancer_apply.stdout
+    or ' configured' in rke2_cilium_loadbalancer_apply.stdout
+  when:
+    - rke2_role == 'server'
+    - rke2_cilium_lb_ipam_enabled | bool

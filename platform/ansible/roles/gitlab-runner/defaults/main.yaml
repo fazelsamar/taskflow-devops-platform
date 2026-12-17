@@ -1,0 +1,43 @@
+---
+gitlab_runner_url: https://gitlab.example.com/
+gitlab_runner_auth_token: ""
+gitlab_runner_name: devops-final-project-runner
+gitlab_runner_concurrent: 1
+gitlab_runner_request_concurrency: 1
+gitlab_runner_output_limit: 16384
+
+gitlab_runner_base_dir: /opt/gitlab-runner
+gitlab_runner_config_dir: "{{ gitlab_runner_base_dir }}/config"
+gitlab_runner_cache_dir: "{{ gitlab_runner_base_dir }}/cache"
+gitlab_runner_docker_dir: "{{ gitlab_runner_base_dir }}/docker"
+gitlab_runner_container_name: devops-final-project-runner
+gitlab_runner_service_name: gitlab-runner
+gitlab_runner_metrics_port: 9252
+
+gitlab_runner_version: 19.4.0
+gitlab_runner_manager_image: >-
+  hub.repo-server.example.com/gitlab/gitlab-runner:alpine-v{{ gitlab_runner_version }}
+gitlab_runner_default_job_image: >-
+  hub.repo-server.example.com/library/alpine:3.21
+gitlab_runner_helper_image: >-
+  hub.repo-server.example.com/gitlab/gitlab-runner-helper:x86_64-v{{ gitlab_runner_version }}
+
+gitlab_runner_nexus_username: repo
+gitlab_runner_nexus_password: ""
+gitlab_runner_nexus_registries:
+  - hub.repo-server.example.com
+  - registry.repo-server.example.com
+
+gitlab_runner_allowed_images:
+  - hub.repo-server.example.com/**/*:*
+  - registry.repo-server.example.com/**/*:*
+gitlab_runner_allowed_services:
+  - hub.repo-server.example.com/**/*:*
+  - registry.repo-server.example.com/**/*:*
+gitlab_runner_pull_policies:
+  - always
+  - if-not-present
+gitlab_runner_security_options:
+  - seccomp=unconfined
+  - apparmor=unconfined
+gitlab_runner_extra_hosts: []
